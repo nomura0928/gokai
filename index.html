@@ -81,7 +81,7 @@ const rnd = (a, b) => a + R() * (b - a);
 
 /* ---------- 「新しい画質」の設定（効果の強さは、すべてここで調整する） ---------- */
 const LOOK = {
-  lines: 320,          // 描画する縦の画素数。240〜360。小さいほど荒い
+  lines: 256,          // 描画する縦の画素数。240〜360。小さいほど荒い
   textureDetail: 1,    // 壁や扉の絵の細かさ。0.5で半分
   grime: 1,            // 汚れ、染み、傷の濃さ。0〜1.5
   colors: 28,          // 色の段階数。少ないほど色がつぶれる
@@ -114,7 +114,7 @@ const saveSeen = () => { try { localStorage.setItem(KEY, JSON.stringify([...seen
 /* ---------- 絵（すべてコードで描く） ---------- */
 const cache = {};
 // 新しい画質で、それぞれの絵を何倍に縮めるか。異変の見分けに関わるものは細かめに残す
-const SHRINK = { wall: .25, floor: .25, ceil: .25, door: .25, enddoor: .25, glow: .25, win: .375, vend: .375, plate: .75, fl: .5, exit: .5, board: .5, portrait: .35, clock: .45, face: .35, figure: .35, hair: .35, foot: .5 };
+const SHRINK = { wall: .25, floor: .25, ceil: .25, door: .25, enddoor: .25, glow: .25, win: .4, vend: .6, plate: .75, fl: .5, exit: .5, board: .6, portrait: .35, clock: .45, face: .35, figure: .35, hair: .35, foot: .5 };
 function tex(key, w, h, draw) {
   if (vhs) return lowTex(key, w, h, draw);
   if (cache[key]) return cache[key];
@@ -189,6 +189,94 @@ function ceilVhs(g, w, h) {
   for (let i = 0; i < 9; i++) blot(g, R() * w, R() * h, rnd(40, 130), rnd(40, 130), "76,56,24", .42);
   speck(g, w, h, 1500, .4); g.strokeStyle = "#3d3b30"; g.lineWidth = 5; for (let i = 0; i <= 2; i++) { g.strokeRect(0, i * h / 2, w, h / 2); g.strokeRect(i * w / 2, 0, w / 2, h); }
 }
+const VIEW = 985;                                // 隣の窓までの距離（絵の画素数）。5枚の窓で1つの長い夜景を見せる
+function windowVhs(g, w, h, mode, at) {
+  const red = mode === "moon"; let n = 4321; const q = (a, b) => a + (n = n * 16807 % 2147483647) / 2147483647 * (b - a);   // 異変があっても景色は同じにする
+  const sky = g.createLinearGradient(0, 0, 0, 230); sky.addColorStop(0, red ? "#190505" : "#070d16"); sky.addColorStop(.7, red ? "#3a0f0d" : "#15222d"); sky.addColorStop(1, red ? "#4b1a12" : "#3a3a37");
+  g.fillStyle = sky; g.fillRect(0, 0, w, h);
+  const r = red ? 74 : 15, mx = red ? 270 : 372, my = red ? 120 : 60, m = g.createRadialGradient(mx, my, r * .8, mx, my, r * 3.4);
+  m.addColorStop(0, red ? "rgba(255,50,30,.5)" : "rgba(200,215,225,.42)"); m.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = m; g.fillRect(0, 0, w, h);
+  g.fillStyle = red ? "#d2442f" : "#d9dfda"; g.beginPath(); g.arc(mx, my, r, 0, 7); g.fill();
+  g.save(); g.translate(-at * VIEW, 0);
+  const W5 = VIEW * 4 + 512, on = x => x > at * VIEW - 400 && x < at * VIEW + 912;
+  for (let i = 0; i < 40; i++) { const x = q(0, W5), y = q(25, 150), l = q(90, 330), t = q(4, 13); g.fillStyle = red ? "rgba(70,14,12,.3)" : "rgba(88,100,108,.13)"; g.beginPath(); g.ellipse(x, y, l, t, 0, 0, 7); g.fill(); }
+  g.fillStyle = red ? "#1c0807" : "#0d151b"; g.beginPath(); g.moveTo(0, h);        // 遠くの山
+  for (let x = 0; x <= W5; x += 40) g.lineTo(x, 196 - Math.sin(x / 310) * 20 - Math.sin(x / 97) * 7); g.lineTo(W5, h); g.fill();
+  for (let i = 0; i < 95; i++) {                 // 町並みと明かり
+    const x = i * 48 + q(-12, 12), t = q(12, 58), bw = q(28, 56); g.fillStyle = red ? "#120505" : "#091016"; g.fillRect(x, 226 - t, bw, 100);
+    for (let k = 0; k < 4; k++) { const lx = x + q(3, bw - 5), ly = 230 - q(4, t), c = q(0, 1); if (c < .6) { g.fillStyle = c < .42 ? "rgba(226,178,104,.75)" : "rgba(180,206,214,.6)"; g.fillRect(lx, ly, 4, 4); } }
+  }
+  const block = (x, y, bw, lit, cols, rows) => {  // 向かいの校舎
+    if (!on(x) && !on(x + bw) && !(x < at * VIEW && x + bw > at * VIEW)) return;
+    g.fillStyle = red ? "#1f0b0a" : "#18201f"; g.fillRect(x, y, bw, h - y); g.fillStyle = red ? "#2c1110" : "#273130"; g.fillRect(x - 6, y - 7, bw + 12, 9);
+    for (let a = 0; a < rows; a++) for (let b = 0; b < cols; b++) {
+      const cw = bw / cols, k = lit.includes(a * cols + b); g.fillStyle = k ? "#c9b478" : "#070b0d"; g.fillRect(x + b * cw + 8, y + 18 + a * 42, cw - 16, 22);
+      if (k) { g.fillStyle = "rgba(60,48,26,.8)"; g.fillRect(x + b * cw + cw / 2 - 2, y + 18 + a * 42, 4, 22); } else { g.fillStyle = "rgba(120,140,145,.16)"; g.fillRect(x + b * cw + 8, y + 18 + a * 42, cw - 16, 5); }
+    }
+  };
+  const lamp = (x, y) => { const d = g.createRadialGradient(x, y, 2, x, y, 80); d.addColorStop(0, "rgba(255,214,140,.65)"); d.addColorStop(1, "rgba(255,190,110,0)"); g.fillStyle = d; g.fillRect(x - 80, y - 80, 160, 160); g.fillStyle = "#0a0d0c"; g.fillRect(x - 2, y, 4, h); g.fillStyle = "#ffe6b0"; g.fillRect(x - 6, y - 3, 12, 6); };
+  const tree = (x, y, k) => { g.fillStyle = red ? "#0b0303" : "#060b08"; g.fillRect(x - 5 * k, y, 10 * k, h); for (let i = 0; i < 15; i++) { g.beginPath(); g.arc(x + q(-44, 44) * k, y + q(-44, 30) * k, q(12, 27) * k, 0, 7); g.fill(); } g.fillStyle = red ? "rgba(120,30,22,.25)" : "rgba(76,98,92,.22)"; for (let i = 0; i < 12; i++) g.fillRect(x + q(-42, 42) * k, y + q(-52, 10) * k, 7 * k, 3); };
+  // 1枚目：電柱と住宅の屋根
+  g.fillStyle = red ? "#140605" : "#0c1213"; for (const [x, y, b] of [[-20,238,190],[150,252,170],[330,240,230]]) { g.beginPath(); g.moveTo(x - 14, y + 34); g.lineTo(x + b * .25, y); g.lineTo(x + b * .75, y); g.lineTo(x + b + 14, y + 34); g.lineTo(x + b, h); g.lineTo(x, h); g.fill(); }
+  g.fillStyle = "#d0ab64"; g.fillRect(210, 292, 26, 16);
+  g.fillStyle = "#050807"; g.fillRect(142, 74, 10, 300); g.fillRect(108, 92, 78, 6); g.fillRect(116, 114, 62, 5); g.fillRect(154, 126, 16, 28);
+  g.strokeStyle = "#050807"; g.lineWidth = 3; for (const y of [92, 114]) for (const e of [-1, 1]) { g.beginPath(); g.moveTo(147, y); g.quadraticCurveTo(147 + e * 330, y + 62, 147 + e * 700, y - 4); g.stroke(); }
+  // 2枚目：向かいの校舎、3枚目：校庭と街灯、4枚目：体育館、5枚目：給水塔と電波塔
+  block(VIEW + 40, 128, 420, [8, 26], 7, 5); lamp(VIEW + 492, 250);
+  lamp(VIEW * 2 + 408, 236); tree(VIEW * 2 + 46, 214, 1.15); tree(VIEW * 2 + 486, 250, .9); g.fillStyle = red ? "#1c0b09" : "#1b1e19"; g.fillRect(VIEW * 2 - 60, 288, 640, 60);
+  g.fillStyle = red ? "#1f0b0a" : "#1a2322"; const gx = VIEW * 3 + 30; g.beginPath(); g.moveTo(gx, h); g.lineTo(gx, 224); g.quadraticCurveTo(gx + 190, 138, gx + 380, 224); g.lineTo(gx + 380, h); g.fill();
+  g.strokeStyle = red ? "#351412" : "#303c3a"; g.lineWidth = 5; g.beginPath(); g.moveTo(gx - 6, 225); g.quadraticCurveTo(gx + 190, 136, gx + 386, 225); g.stroke(); g.fillStyle = "#070b0d"; for (let i = 0; i < 6; i++) g.fillRect(gx + 28 + i * 56, 240, 38, 22); tree(gx + 448, 226, 1.1);
+  const tx = VIEW * 4; block(tx - 40, 190, 250, [3], 4, 3); g.fillStyle = "#0b1111"; g.fillRect(tx + 62, 132, 62, 42); g.beginPath(); g.ellipse(tx + 93, 132, 31, 11, 0, 0, 7); g.fill(); for (const x of [66, 90, 114]) g.fillRect(tx + x, 170, 5, 22);
+  g.strokeStyle = "#0a0f10"; g.lineWidth = 4; g.beginPath(); g.moveTo(tx + 422, 250); g.lineTo(tx + 446, 84); g.lineTo(tx + 470, 250); for (let y = 0; y < 5; y++) { g.moveTo(tx + 442 - y * 4.6, 120 + y * 30); g.lineTo(tx + 455 + y * 4.6, 150 + y * 28); } g.stroke(); g.fillStyle = "#e0402c"; g.fillRect(tx + 442, 80, 8, 8);
+  g.restore();
+  if (mode === "outside") person(g, 170, 40, 1.05, true);
+  // ガラスの汚れと曇り
+  const fog = g.createLinearGradient(0, h - 95, 0, h); fog.addColorStop(0, "rgba(130,146,146,0)"); fog.addColorStop(1, `rgba(130,146,146,${.2 * LOOK.grime})`); g.fillStyle = fog; g.fillRect(0, h - 95, w, 95);
+  for (let i = 0; i < 9; i++) drip(g, R() * w, rnd(0, 120), 3, rnd(60, 170), "165,180,178", .13); speck(g, w, h, 60, .16, 5);
+  g.fillStyle = "rgba(190,205,205,.05)"; g.beginPath(); g.moveTo(40, 0); g.lineTo(130, 0); g.lineTo(20, h); g.lineTo(-70, h); g.fill();
+  if (mode === "hands") for (const [x, y, a] of [[110,150,-.2],[185,120,.15],[330,190,.3],[400,130,-.3],[260,230,0],[70,240,.4]]) hand(g, x, y, a);
+}
+function shine(g, x, y, w, h) {                  // 円筒に見える陰影
+  const d = g.createLinearGradient(x, 0, x + w, 0); d.addColorStop(0, "rgba(0,0,0,.5)"); d.addColorStop(.28, "rgba(255,255,255,.38)"); d.addColorStop(.5, "rgba(255,255,255,0)"); d.addColorStop(1, "rgba(0,0,0,.55)"); g.fillStyle = d; g.fillRect(x, y, w, h);
+}
+function vendVhs(g, w, h) {
+  const d = g.createLinearGradient(0, 0, 0, 300); d.addColorStop(0, "#eef6f3"); d.addColorStop(1, "#c3d0cf"); g.fillStyle = "#cbd5d3"; g.fillRect(0, 0, w, h); g.fillStyle = d; g.fillRect(16, 20, 224, 270);
+  // [種類, 本体, ラベル, 文字]。商品名は架空
+  const T = [["pet","#5f8d3c","#dfe7c4","茶"],["pet","#a9cfdb","#3b78ad","水"],["pet","#b98436","#7c2f1d","麦"],["can","#2b2320","#b08a45","珈"],["can","#e4dfd2","#6d4327","乳"],["can","#b5281f","#f0e6d0","コ"],["can","#2d6da6","#e6edf0","ソ"],["can","#d98f1e","#fff0c0","橙"],["can","#5a7f35","#eef0cf","林"]];
+  const rows = [[0,0,1,1,2,2],[6,6,5,7,8,5],[3,3,4,4,3,9]];
+  rows.forEach((row, a) => {
+    const base = 96 + a * 88; g.fillStyle = "rgba(40,54,54,.3)"; g.fillRect(16, base - 66, 224, 12);
+    row.forEach((t, i) => {
+      const x = 23 + i * 36; const [kind, c, l, ch] = T[t % 9];
+      if (kind === "pet") { g.fillStyle = "#e8ece6"; g.fillRect(x + 9, base - 60, 9, 7); g.fillStyle = c; g.beginPath(); g.moveTo(x + 9, base - 53); g.lineTo(x + 18, base - 53); g.lineTo(x + 25, base - 40); g.lineTo(x + 25, base); g.lineTo(x + 2, base); g.lineTo(x + 2, base - 40); g.fill(); g.fillStyle = l; g.fillRect(x + 2, base - 34, 23, 22); label(g, ch, x + 13.5, base - 22, 17, t === 0 ? "#2f5a20" : "#fff", 800); shine(g, x + 2, base - 40, 23, 40); }
+      else { g.fillStyle = "#b9bfbd"; g.fillRect(x + 4, base - 44, 20, 44); g.fillStyle = c; g.fillRect(x + 2, base - 40, 24, 36); g.fillStyle = l; g.beginPath(); g.ellipse(x + 14, base - 22, 9, 11, 0, 0, 7); g.fill(); label(g, ch, x + 14, base - 21, 14, c, 800); shine(g, x + 2, base - 44, 24, 44); }
+      g.fillStyle = "#6d7a79"; g.fillRect(16, base, 224, 4);
+      label(g, a === 2 ? "130" : t < 2 ? "150" : "140", x + 13, base + 9, 9, "#222"); const out = a === 1 && i === 4; g.fillStyle = out ? "#d8372a" : a === 2 ? "#c0563c" : "#3a72c8"; soft(g, x + 2, base + 14, 23, 7, 3);
+    });
+  });
+  g.fillStyle = "#31518a"; soft(g, 20, 304, 150, 82, 8); label(g, "つめた～い", 95, 330, 24, "#eef3f2", 800); label(g, "あったか～い", 95, 362, 21, "#f0b49a", 800);
+  g.fillStyle = "#8f9b9a"; soft(g, 186, 302, 48, 88, 6); g.fillStyle = "#15191a"; g.fillRect(194, 310, 32, 14); g.fillStyle = "#d9492f"; g.font = "700 13px monospace"; g.fillText("0", 219, 318); g.fillStyle = "#15191a"; g.fillRect(208, 332, 4, 16); g.fillRect(194, 358, 32, 6); g.fillStyle = "#cdd3d1"; g.beginPath(); g.arc(210, 376, 6, 0, 7); g.fill();
+  g.fillStyle = "#788483"; soft(g, 34, 400, 188, 72, 16); g.fillStyle = "#101516"; soft(g, 44, 408, 168, 56, 12); g.fillStyle = "rgba(180,196,196,.18)"; g.fillRect(56, 414, 144, 10);
+  for (let i = 0; i < 8; i++) drip(g, R() * w, rnd(290, 390), rnd(3, 9), rnd(40, 120), "70,48,26", .3); speck(g, w, h, 90, .2, 5);
+}
+function boardVhs(g, w, h, bad) {
+  g.fillStyle = "#4c3c26"; g.fillRect(0, 0, w, h); g.fillStyle = "#3a5647"; g.fillRect(12, 12, w - 24, h - 24); speck(g, w, h, 1200, .16, 4);
+  g.fillStyle = "rgba(120,150,130,.35)"; g.fillRect(480, 210, 24, 60);           // はがした跡
+  const P = [[30,30,130,180,"#d3cdb2",-.02],[180,40,150,120,"#c9862f",.015],[350,30,130,170,"#c3d0d0",-.01],[185,185,145,105,"#d2c1bc",.03]];
+  P.forEach(([x, y, pw, ph, c, tilt], i) => {
+    g.save(); g.translate(x + pw / 2, y + ph / 2); g.rotate(tilt); g.fillStyle = "rgba(0,0,0,.35)"; g.fillRect(-pw / 2 + 5, -ph / 2 + 6, pw, ph); g.fillStyle = c; g.fillRect(-pw / 2, -ph / 2, pw, ph);
+    const t = (a, dx, dy, size, col = "#23241e") => label(g, a, dx, dy, size, col, 800), lines = (y0, k, x0 = -pw * .38, len = pw * .76) => { g.fillStyle = "rgba(40,40,34,.6)"; for (let a = 0; a < k; a++) g.fillRect(x0, y0 + a * 11, len * (a === k - 1 ? .55 : 1), 4); };
+    if (bad) { t("み て る", 0, -10, 30, "#4a0806"); g.fillStyle = "#080303"; for (const e of [-24, 24]) { g.beginPath(); g.arc(e, 26, 9, 0, 7); g.fill(); } }
+    else if (i === 0) { g.fillStyle = "#8d2a20"; g.fillRect(-pw / 2, -ph / 2, pw, 40); t("休講", 0, -ph / 2 + 21, 32, "#f3ecd8"); g.strokeStyle = "rgba(40,40,34,.7)"; g.lineWidth = 3; for (let a = 0; a < 4; a++) { g.strokeRect(-52, -38 + a * 24, 34, 24); g.strokeRect(-18, -38 + a * 24, 70, 24); } for (let a = 0; a < 4; a++) { g.fillStyle = "rgba(40,40,34,.65)"; g.fillRect(-46, -29 + a * 24, 22, 5); g.fillRect(-10, -29 + a * 24, 34 + a * 6 % 20, 5); } g.fillStyle = "rgba(170,30,20,.75)"; g.beginPath(); g.arc(38, 72, 12, 0, 7); g.fill(); }
+    else if (i === 1) { g.fillStyle = "#28211c"; g.fillRect(-pw / 2, -ph / 2, pw, ph); g.fillStyle = "#c9862f"; g.beginPath(); g.moveTo(-pw / 2, ph / 2); g.lineTo(-pw / 2, -4); g.lineTo(pw / 2, 30); g.lineTo(pw / 2, ph / 2); g.fill(); t("軽音部", 18, -34, 34, "#f0c25c"); g.save(); g.translate(-46, 14); g.rotate(.6); g.fillStyle = "#a3281c"; g.beginPath(); g.ellipse(0, 14, 17, 15, 0, 0, 7); g.ellipse(0, -8, 12, 11, 0, 0, 7); g.fill(); g.fillStyle = "#e8dcc0"; g.fillRect(-3, -62, 6, 66); g.fillStyle = "#1a1511"; g.fillRect(-6, -72, 12, 13); g.restore(); t("部員募集中", 22, 34, 20, "#1d1712"); }
+    else if (i === 2) { t("節電", 0, -58, 38, "#1d4a5c"); g.fillStyle = "#e2b23c"; g.beginPath(); g.arc(0, -8, 24, 0, 7); g.fill(); g.fillStyle = "#59635f"; g.fillRect(-10, 14, 20, 15); g.strokeStyle = "#a52a1f"; g.lineWidth = 6; g.beginPath(); g.moveTo(-32, 22); g.lineTo(32, -38); g.stroke(); t("消灯 22時", 0, 48, 21, "#1d3038"); lines(64, 2); }
+    else { t("落とし物", 0, -34, 26, "#7a231b"); g.fillStyle = "#33506e"; g.beginPath(); g.arc(-34, 14, 24, Math.PI, 0); g.fill(); g.fillStyle = "#2a2a28"; g.fillRect(-36, 12, 4, 26); lines(0, 4, 2, 58); }
+    g.fillStyle = "rgba(255,255,240,.12)"; g.fillRect(-pw / 2, -ph * .04, pw, 3); g.fillStyle = "rgba(30,24,10,.14)"; g.fillRect(-pw / 2, -ph * .04 + 3, pw, 3);   // 折り目
+    blot(g, pw * .28, ph * .34, 34, 26, "92,66,24", .4);
+    for (const e of [-1, 1]) { g.fillStyle = e < 0 ? "#b32d22" : "#c9a83a"; g.beginPath(); g.arc(e * (pw / 2 - 8), -ph / 2 + 8, 5, 0, 7); g.fill(); }
+    g.restore();
+  });
+}
 function wear(g, w, h, rust) {                   // 扉の傷みを、元の絵の上に重ねる
   for (let i = 0; i < 9; i++) blot(g, R() * w, rnd(h * .5, h), rnd(30, 90), rnd(30, 100), rust ? "82,42,16" : "28,20,10", .42);
   for (let i = 0; i < 14; i++) { g.strokeStyle = `rgba(${R() < .5 ? "22,16,10" : "176,160,126"},${rnd(.25, .6) * LOOK.grime})`; g.lineWidth = 3; const x = R() * w, y = rnd(h * .48, h * .95); g.beginPath(); g.moveTo(x, y); g.lineTo(x + rnd(-50, 50), y + rnd(-16, 40)); g.stroke(); }
@@ -248,7 +336,7 @@ const endDoorTex = () => tex("enddoor", 512, 512, (g, w, h) => {
   if (vhs) wear(g, w, h, true);
   g.fillStyle = "#b9beb8"; g.fillRect(222, 270, 12, 80); g.fillRect(278, 270, 12, 80);
 });
-const windowTex = mode => tex("win" + mode, 512, 320, (g, w, h) => {
+const windowTex = (mode, i) => vhs ? tex("win" + mode + i, 512, 320, (g, w, h) => windowVhs(g, w, h, mode, i)) : tex("win" + mode, 512, 320, (g, w, h) => {
   const s = g.createLinearGradient(0, 0, 0, h); const red = mode === "moon";
   s.addColorStop(0, red ? "#1b0606" : "#0b1620"); s.addColorStop(1, red ? "#381010" : "#1a2c36");
   g.fillStyle = s; g.fillRect(0, 0, w, h);
@@ -311,7 +399,7 @@ const portraitTex = bad => tex("portrait" + bad, 256, 340, (g, w, h) => {
   }
   g.fillStyle = "#9d8a4c"; g.fillRect(64, 286, 128, 34); label(g, "初代学長", 128, 304, 20, "#241c08");
 });
-const boardTex = bad => tex("board" + bad, 512, 320, (g, w, h) => {
+const boardTex = bad => vhs ? tex("board" + bad, 512, 320, (g, w, h) => boardVhs(g, w, h, bad)) : tex("board" + bad, 512, 320, (g, w, h) => {
   g.fillStyle = "#5b482d"; g.fillRect(0, 0, w, h); g.fillStyle = "#40604f"; g.fillRect(12, 12, w - 24, h - 24);
   const P = [[30,30,130,180,"#d9d5bf","休講","二月まで"],[180,40,150,120,"#c98f3e","軽音部","新入部員募集"],[350,30,130,170,"#cfdadb","節電","消灯 二十二時"],[185,185,145,105,"#d6c8c6","落とし物","学生課まで"]];
   for (const [x, y, pw, ph, c, a, b] of P) {
@@ -329,7 +417,7 @@ const exitTex = bad => tex("exit" + bad, 256, 100, (g, w, h) => {
   else { g.beginPath(); g.arc(68, 21, 9, 0, 7); g.fill(); g.beginPath(); for (const p of [[62,36,54,60],[54,60,72,70],[72,70,68,88],[54,60,42,76],[42,76,24,76],[62,38,82,50],[62,38,40,46]]) { g.moveTo(p[0], p[1]); g.lineTo(p[2], p[3]); } g.stroke(); }
   label(g, bad ? "出るな" : "非常口", 172, 52, 40, "#f3f7ee", 800);
 });
-const vendTex = bad => tex("vend" + bad, 256, 512, (g, w, h) => {
+const vendTex = bad => vhs && !bad ? tex("vend", 256, 512, vendVhs) : tex("vend" + bad, 256, 512, (g, w, h) => {
   g.fillStyle = bad ? "#1c0606" : "#d7e2e2"; g.fillRect(0, 0, w, h); g.fillStyle = bad ? "#380b0a" : "#f1f7f4"; g.fillRect(16, 20, 224, 270);
   const C = ["#b43a30","#2c6d9b","#d8a63a","#3f7d54","#6b4a32","#e6e6de"];
   for (let r = 0; r < 3; r++) for (let i = 0; i < 6; i++) {
@@ -503,7 +591,7 @@ function build(a) {
   // 窓
   [-4, -9, -14, -19, -24].forEach((z, i) => {
     const mode = a === "moon" ? "moon" : a === "outside" && i === 2 ? "outside" : a === "hands" && i === 1 ? "hands" : "";
-    onWall(-1, 2.6, 1.5, new THREE.MeshBasicMaterial({ map: windowTex(mode), color: 0xb5b5b5 }), 1.6, z, .03);
+    onWall(-1, 2.6, 1.5, new THREE.MeshBasicMaterial({ map: windowTex(mode, i), color: vhs ? 0xdcdcdc : 0xb5b5b5 }), 1.6, z, .03);
     add(rbox(.14, .05, 2.7, .025), phong({ color: 0x8d938d }), -W + .07, .83, z);
     if (vhs) { fix(frameGeo(2.7, 1.6, .09, .13, .05), phong({ color: 0x8b8f86 }), 1.6, z, 0, -1); fix(roundBox(.075, 1.46, .07, .03), phong({ color: 0x8b8f86 }), 1.6, z, .035, -1); }
     const p = add(plane(1.7, 2.8), new THREE.MeshBasicMaterial({ map: glowTex(), color: a === "moon" ? 0x4a0d08 : 0x14242b, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }), -.35, .012, z);
@@ -548,7 +636,7 @@ function build(a) {
     const face = new THREE.ShapeGeometry(roundPath(new THREE.Shape(), .96, 1.7, .08), 4), pos = face.attributes.position, uv = face.attributes.uv;
     for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / .96 + .5, pos.getY(i) / 1.7 + .5);
     fix(face, new THREE.MeshBasicMaterial({ map: vendTex(vb), color: 0xbdbdbd }), .93, -15, .69);
-    fix(frameGeo(.92, 1.0, .035, .07, .006), phong({ color: vb ? 0x3a0c0a : 0x9aa5a4 }), 1.255, -15, .69);
+    fix(frameGeo(.9, .97, .03, .06, .006), phong({ color: vb ? 0x3a0c0a : 0x9aa5a4 }), 1.235, -15, .69);
   } else onWall(1, 1.02, 1.75, new THREE.MeshBasicMaterial({ map: vendTex(vb), color: 0xbdbdbd }), .93, -15, .69);
   vendLight.position.set(.35, 1.3, -15); vendLight.color.set(vb ? 0xff2a18 : 0xd0e8ee);
 

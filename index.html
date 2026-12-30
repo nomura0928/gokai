@@ -20,6 +20,8 @@ body{color:var(--ink);font:500 16px/1.8 "Shippori Mincho","Hiragino Mincho ProN"
 #fade.on{opacity:1}
 #fade b{font-size:52px;font-weight:800;line-height:1.2}
 #fade span{color:var(--dim);min-height:1.8em}
+body.vhs #view,body.vhs #scare{image-rendering:pixelated}
+body.vhs #grain{display:none}
 #scare{pointer-events:none;display:none;background:#000;object-fit:cover}
 .panel{display:flex;flex-direction:column;justify-content:flex-end;padding:24px 24px 40px;overflow:auto;
  background:linear-gradient(transparent 5%,rgba(3,5,4,.88) 62%)}
@@ -34,7 +36,9 @@ button:focus-visible{outline:2px solid var(--exit);outline-offset:3px}
 .main{width:100%;background:var(--ink);color:#0a0d0b;font-weight:800;font-size:18px;margin:8px 0 14px}
 #hud button{position:fixed;background:rgba(5,8,6,.55)}
 #turn{right:20px;bottom:36px;height:76px;width:76px;border-radius:50%;padding:0!important;font-size:14px;line-height:1.3}
-#sound{right:16px;top:16px;font-size:14px;padding:4px 14px;min-height:44px}
+#sound,#look{top:16px;font-size:14px;padding:4px 14px;min-height:44px}
+#sound{right:16px}#look{left:16px}
+#titleLook{width:100%;margin-bottom:14px}
 #stick{position:fixed;left:24px;bottom:36px;width:112px;height:112px;border:1px solid rgba(230,232,223,.35);border-radius:50%;pointer-events:none}
 #stick i{position:absolute;left:36px;top:36px;width:40px;height:40px;border-radius:50%;background:rgba(230,232,223,.35)}
 [hidden]{display:none!important}
@@ -47,6 +51,7 @@ button:focus-visible{outline:2px solid var(--exit);outline-offset:3px}
 <div id="hud" hidden>
   <div id="stick"><i id="knob"></i></div>
   <button id="turn" type="button">振り<br>向く</button>
+  <button id="look" class="look" type="button"></button>
   <button id="sound" type="button">音 あり</button>
 </div>
 <section id="title" class="panel"><div>
@@ -54,6 +59,7 @@ button:focus-visible{outline:2px solid var(--exit);outline-offset:3px}
   <p>目が覚めると、夜の校舎の五階にいた。</p>
   <p class="rule">いつもと違うものがあれば、引き返す。<br>何もなければ、奥の扉へ進む。</p>
   <button id="start" class="main" type="button">廊下を歩く</button>
+  <button id="titleLook" class="look" type="button"></button>
   <p class="small">左下のスティックで歩き、画面をなぞって見回す。パソコンはWASDとマウス。<br>怖い演出、点滅、急な大きい音があります。イヤホン推奨。</p>
 </div></section>
 <section id="end" class="panel" hidden><div>
@@ -70,7 +76,29 @@ button:focus-visible{outline:2px solid var(--exit);outline-offset:3px}
 const $ = id => document.getElementById(id);
 const L = 30, W = 1.5, H = 2.8;                 // 廊下の長さ・幅の半分・高さ
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const rnd = (a, b) => a + Math.random() * (b - a);
+let R = Math.random;                             // 絵を描く間だけ、毎回同じ結果になる乱数に替える
+const rnd = (a, b) => a + R() * (b - a);
+
+/* ---------- 「新しい画質」の設定（効果の強さは、すべてここで調整する） ---------- */
+const LOOK = {
+  lines: 320,          // 描画する縦の画素数。240〜360。小さいほど荒い
+  textureDetail: 1,    // 壁や扉の絵の細かさ。0.5で半分
+  grime: 1,            // 汚れ、染み、傷の濃さ。0〜1.5
+  colors: 28,          // 色の段階数。少ないほど色がつぶれる
+  dither: .8,          // ディザリング。0でなし、1で強め
+  wobble: 1,           // 頂点の揺れ（画素単位）。0でなし。2以上は酔いやすい
+  noise: .035,         // フィルムノイズ
+  scanlines: .13,      // 走査線の濃さ
+  bleed: .55,          // 色のにじみ
+  ambient: .2,         // 全体の明るさ
+  darkness: .078,      // 奥の闇の濃さ
+  torch: 1.15,         // 懐中電灯の明るさ
+  lamp: .5,            // 手前の蛍光灯の明るさ
+  figureGlow: .5       // 人影が闇に埋もれないための明るさ。下げると異変に気づきにくくなる
+};
+const LOOK_KEY = "gokai-look";
+let vhs = true;                                  // true=新しい画質, false=元の画質
+try { vhs = localStorage.getItem(LOOK_KEY) !== "original"; } catch {}
 
 // 異変の一覧。増やすときは、ここに足して build() の中に見た目を書く
 const ANOMALIES = ["portrait","clock","ajar","extinguisher","exitsign","rooms","outside","runner",
@@ -84,53 +112,127 @@ const saveSeen = () => { try { localStorage.setItem(KEY, JSON.stringify([...seen
 
 /* ---------- 絵（すべてコードで描く） ---------- */
 const cache = {};
+// 新しい画質で、それぞれの絵を何倍に縮めるか。異変の見分けに関わるものは細かめに残す
+const SHRINK = { wall: .25, floor: .25, ceil: .25, door: .25, enddoor: .25, glow: .25, win: .375, vend: .375, plate: .75, fl: .5, exit: .5, board: .5, portrait: .35, clock: .45, face: .35, figure: .35, hair: .35, foot: .5 };
 function tex(key, w, h, draw) {
+  if (vhs) return lowTex(key, w, h, draw);
   if (cache[key]) return cache[key];
   const c = document.createElement("canvas"); c.width = w; c.height = h;
   draw(c.getContext("2d"), w, h);
   const t = new THREE.CanvasTexture(c); t.anisotropy = 4;
   return cache[key] = t;
 }
+function lowTex(key, w, h, draw) {
+  const id = "vhs:" + key; if (cache[id]) return cache[id];
+  const big = document.createElement("canvas"); big.width = w; big.height = h;
+  let n = 7; for (const ch of key) n = (n * 31 + ch.charCodeAt(0)) % 2147483646 + 1;
+  R = () => (n = n * 16807 % 2147483647) / 2147483647;    // 汚れの位置を固定し、異変と紛れないようにする
+  try { draw(big.getContext("2d"), w, h); } finally { R = Math.random; }
+  const name = Object.keys(SHRINK).filter(k => key.startsWith(k)).sort((a, b) => b.length - a.length)[0], k = Math.min(1, SHRINK[name] * LOOK.textureDetail);
+  const c = document.createElement("canvas"); c.width = Math.max(8, Math.round(w * k)); c.height = Math.max(8, Math.round(h * k));
+  const g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(big, 0, 0, c.width, c.height);
+  const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter;
+  // 広い面だけ、遠くのちらつきを抑える
+  const wide = /^(wall|floor|ceil)$/.test(key); const sign = /^(plate|board|exit|portrait|clock|fl\d|vend|win)/.test(key);   // 見分けに必要な絵は、縮小時だけ平均して線が欠けるのを防ぐ
+  t.minFilter = wide ? THREE.NearestMipmapNearestFilter : sign ? THREE.LinearMipmapLinearFilter : THREE.NearestFilter; t.generateMipmaps = wide || sign; if (sign) t.anisotropy = 4;
+  return cache[id] = t;
+}
+
+/* 新しい画質の素材：古い校舎の壁・床・天井・扉 */
+function blot(g, x, y, rx, ry, color, a) {       // ふちが不ぞろいな染み
+  for (let i = 0; i < 7; i++) {
+    const px = x + rnd(-.45, .45) * rx, py = y + rnd(-.45, .45) * ry, q = rnd(.35, .8);
+    g.save(); g.translate(px, py); g.scale(rx * q, ry * q); const d = g.createRadialGradient(0, 0, .1, 0, 0, 1);
+    d.addColorStop(0, `rgba(${color},${a * LOOK.grime * .4})`); d.addColorStop(.75, `rgba(${color},${a * LOOK.grime * .3})`); d.addColorStop(1, `rgba(${color},0)`);
+    g.fillStyle = d; g.fillRect(-1, -1, 2, 2); g.restore();
+  }
+}
+function crack(g, x, y, len, a, w = 3) {
+  g.strokeStyle = `rgba(28,24,18,${a * LOOK.grime})`; g.lineWidth = w; g.beginPath(); g.moveTo(x, y); let d = rnd(0, 6.3);
+  for (let l = 0; l < len; l += 18) { d += rnd(-.6, .6); x += Math.cos(d) * 18; y += Math.sin(d) * 18; g.lineTo(x, y); } g.stroke();
+}
+function speck(g, w, h, n, a, max = 7) {
+  for (let i = 0; i < n; i++) { g.fillStyle = `rgba(${R() < .65 ? "24,20,12" : "225,220,195"},${R() * a * LOOK.grime})`; const q = rnd(3, max); g.fillRect(R() * w, R() * h, q, q * rnd(.5, 2)); }
+}
+function drip(g, x, y, w, len, color, a) {
+  const d = g.createLinearGradient(0, y, 0, y + len); d.addColorStop(0, `rgba(${color},${a * LOOK.grime})`); d.addColorStop(1, `rgba(${color},0)`); g.fillStyle = d; g.fillRect(x, y, w, len);
+}
+function wallVhs(g, w, h) {                      // 横2048 = 廊下の約11m分
+  g.fillStyle = "#aaa48c"; g.fillRect(0, 0, w, h); g.fillStyle = "#5d7065"; g.fillRect(0, h * .6, w, h * .4);
+  for (let i = 0; i < 26; i++) blot(g, R() * w, rnd(0, h * .55), rnd(70, 210), rnd(40, 130), R() < .6 ? "82,68,38" : "190,184,160", .3);
+  for (let i = 0; i < 20; i++) blot(g, R() * w, rnd(h * .62, h), rnd(60, 170), rnd(30, 90), "30,34,26", .38);
+  for (let i = 0; i < 26; i++) drip(g, R() * w, 0, rnd(8, 34), rnd(70, 290), "58,46,22", .38);
+  for (let i = 0; i < 15; i++) {                 // 塗装の剥げ
+    const x = R() * w, y = rnd(h * .62, h * .93); g.fillStyle = `rgba(150,146,126,${.75 * Math.min(1, LOOK.grime)})`; g.beginPath();
+    for (let a = 0; a < 6.2; a += .7) g.lineTo(x + Math.cos(a) * rnd(10, 42), y + Math.sin(a) * rnd(6, 24)); g.fill();
+  }
+  for (let i = 0; i < 9; i++) crack(g, R() * w, R() * h * .55, rnd(90, 300), .6);
+  for (let i = 0; i < 26; i++) { g.fillStyle = `rgba(20,22,18,${rnd(.12, .4) * LOOK.grime})`; g.fillRect(R() * w, rnd(h * .7, h * .9), rnd(40, 190), rnd(3, 6)); }
+  speck(g, w, h, 2600, .24);
+  g.fillStyle = "#3b4740"; g.fillRect(0, h * .59, w, 9); g.fillStyle = "#23291f"; g.fillRect(0, h - 24, w, 24);
+  const d = g.createLinearGradient(0, h - 120, 0, h); d.addColorStop(0, "rgba(14,14,8,0)"); d.addColorStop(1, `rgba(14,14,8,${Math.min(.9, .6 * LOOK.grime)})`); g.fillStyle = d; g.fillRect(0, h - 120, w, 120);
+}
+function floorVhs(g, w, h) {                     // 横512 = 廊下の幅3m、縦1024 = 6m
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 8; x++) {
+    const v = 80 + rnd(-15, 15) + ((x + y) % 2) * 12; g.fillStyle = `rgb(${v + 5},${v},${v - 16})`; g.fillRect(x * 64, y * 64, 64, 64);
+    g.fillStyle = "rgba(18,16,10,.55)"; g.fillRect(x * 64, y * 64, 64, 4); g.fillRect(x * 64, y * 64, 4, 64);
+    if (R() < .07) { g.fillStyle = "rgba(34,31,24,.6)"; g.beginPath(); g.moveTo(x * 64, y * 64); g.lineTo(x * 64 + rnd(16, 40), y * 64); g.lineTo(x * 64, y * 64 + rnd(16, 40)); g.fill(); }
+  }
+  for (let i = 0; i < 14; i++) blot(g, R() * w, R() * h, rnd(40, 120), rnd(40, 140), "26,24,15", .4);
+  for (let i = 0; i < 34; i++) { g.strokeStyle = `rgba(${R() < .5 ? "20,18,12" : "150,144,122"},${rnd(.15, .4) * LOOK.grime})`; g.lineWidth = 3; const x = R() * w, y = R() * h; g.beginPath(); g.moveTo(x, y); g.lineTo(x + rnd(-24, 24), y + rnd(40, 170)); g.stroke(); }
+  speck(g, w, h, 1500, .26);
+  for (const x of [0, w - 50]) { const d = g.createLinearGradient(x, 0, x + 50, 0); d.addColorStop(x ? 1 : 0, "rgba(10,10,6,.65)"); d.addColorStop(x ? 0 : 1, "rgba(10,10,6,0)"); g.fillStyle = d; g.fillRect(x, 0, 50, h); }
+}
+function ceilVhs(g, w, h) {
+  g.fillStyle = "#7f7c6b"; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 9; i++) blot(g, R() * w, R() * h, rnd(40, 130), rnd(40, 130), "76,56,24", .42);
+  speck(g, w, h, 1500, .4); g.strokeStyle = "#3d3b30"; g.lineWidth = 5; for (let i = 0; i <= 2; i++) { g.strokeRect(0, i * h / 2, w, h / 2); g.strokeRect(i * w / 2, 0, w / 2, h); }
+}
+function wear(g, w, h, rust) {                   // 扉の傷みを、元の絵の上に重ねる
+  for (let i = 0; i < 9; i++) blot(g, R() * w, rnd(h * .5, h), rnd(30, 90), rnd(30, 100), rust ? "82,42,16" : "28,20,10", .42);
+  for (let i = 0; i < 14; i++) { g.strokeStyle = `rgba(${R() < .5 ? "22,16,10" : "176,160,126"},${rnd(.25, .6) * LOOK.grime})`; g.lineWidth = 3; const x = R() * w, y = rnd(h * .48, h * .95); g.beginPath(); g.moveTo(x, y); g.lineTo(x + rnd(-50, 50), y + rnd(-16, 40)); g.stroke(); }
+  speck(g, w, h, 260, .36); const d = g.createLinearGradient(0, h * .82, 0, h); d.addColorStop(0, "rgba(12,10,6,0)"); d.addColorStop(1, "rgba(12,10,6,.7)"); g.fillStyle = d; g.fillRect(0, h * .82, w, h * .18);
+}
 function dirt(g, w, h, n, a) {
   for (let i = 0; i < n; i++) {
-    g.fillStyle = `rgba(${Math.random() < .7 ? "20,18,12" : "255,255,240"},${Math.random() * a})`;
-    const s = rnd(1, 4); g.fillRect(Math.random() * w, Math.random() * h, s, s * rnd(.5, 3));
+    g.fillStyle = `rgba(${R() < .7 ? "20,18,12" : "255,255,240"},${R() * a})`;
+    const s = rnd(1, 4); g.fillRect(R() * w, R() * h, s, s * rnd(.5, 3));
   }
 }
 const label = (g, s, x, y, size, color, weight = 700) => {
   g.fillStyle = color; g.font = `${weight} ${size}px sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(s, x, y);
 };
-const wallTex = () => tex("wall", 512, 512, (g, w, h) => {
+const wallTex = () => vhs ? tex("wall", 2048, 512, wallVhs) : tex("wall", 512, 512, (g, w, h) => {
   g.fillStyle = "#b9b6a4"; g.fillRect(0, 0, w, h);
   g.fillStyle = "#6f8278"; g.fillRect(0, h * .6, w, h * .4);
   g.fillStyle = "#4d5b54"; g.fillRect(0, h * .59, w, 7);
   g.fillStyle = "#2f3633"; g.fillRect(0, h - 20, w, 20);
   dirt(g, w, h, 1500, .09);
   for (let i = 0; i < 9; i++) {                 // 雨だれのしみ
-    const x = Math.random() * w, l = rnd(60, 260), d = g.createLinearGradient(0, 0, 0, l);
+    const x = R() * w, l = rnd(60, 260), d = g.createLinearGradient(0, 0, 0, l);
     d.addColorStop(0, "rgba(50,42,22,.25)"); d.addColorStop(1, "rgba(50,42,22,0)");
     g.fillStyle = d; g.fillRect(x, 0, rnd(5, 24), l);
   }
 });
-const floorTex = () => tex("floor", 512, 512, (g, w, h) => {
+const floorTex = () => vhs ? tex("floor", 512, 1024, floorVhs) : tex("floor", 512, 512, (g, w, h) => {
   for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
     const v = 92 + rnd(-7, 7) + ((x + y) % 2) * 12;
     g.fillStyle = `rgb(${v},${v + 3},${v - 8})`; g.fillRect(x * 128, y * 128, 127, 127);
   }
   dirt(g, w, h, 1300, .14);
 });
-const ceilTex = () => tex("ceil", 256, 256, (g, w, h) => {
+const ceilTex = () => vhs ? tex("ceil", 512, 512, ceilVhs) : tex("ceil", 256, 256, (g, w, h) => {
   g.fillStyle = "#8d8d82"; g.fillRect(0, 0, w, h); dirt(g, w, h, 1100, .25);
   g.strokeStyle = "#55564e"; g.lineWidth = 3; g.strokeRect(0, 0, w, h);
 });
 const doorTex = () => tex("door", 256, 512, (g, w, h) => {
   g.fillStyle = "#77684d"; g.fillRect(0, 0, w, h);
-  for (let i = 0; i < 90; i++) { g.fillStyle = `rgba(35,24,10,${Math.random() * .13})`; g.fillRect(Math.random() * w, 0, rnd(1, 5), h); }
+  for (let i = 0; i < 90; i++) { g.fillStyle = `rgba(35,24,10,${R() * .13})`; g.fillRect(R() * w, 0, rnd(1, 5), h); }
   g.fillStyle = "#3a3224"; g.fillRect(70, 70, 116, 150);
   g.fillStyle = "#07090a"; g.fillRect(80, 80, 96, 130);
   g.fillStyle = "rgba(150,170,175,.13)"; g.beginPath(); g.moveTo(80, 170); g.lineTo(150, 80); g.lineTo(172, 80); g.lineTo(80, 200); g.fill();
   g.fillStyle = "#c2c4bd"; g.fillRect(18, 265, 14, 60);
-  dirt(g, w, h, 300, .15);
+  dirt(g, w, h, 300, .15); if (vhs) { wear(g, w, h, false); g.fillStyle = "#a9aaa0"; g.fillRect(16, 262, 18, 64); }
 });
 const endDoorTex = () => tex("enddoor", 512, 512, (g, w, h) => {
   g.fillStyle = "#59645f"; g.fillRect(0, 0, w, h); dirt(g, w, h, 700, .13);
@@ -138,6 +240,7 @@ const endDoorTex = () => tex("enddoor", 512, 512, (g, w, h) => {
     g.strokeStyle = "#252b28"; g.lineWidth = 8; g.strokeRect(x + 4, 4, 248, 508);
     g.fillStyle = "#070a09"; g.fillRect(x + 78, 80, 100, 150);
   }
+  if (vhs) wear(g, w, h, true);
   g.fillStyle = "#b9beb8"; g.fillRect(222, 270, 12, 80); g.fillRect(278, 270, 12, 80);
 });
 const windowTex = mode => tex("win" + mode, 512, 320, (g, w, h) => {
@@ -213,7 +316,7 @@ const boardTex = bad => tex("board" + bad, 512, 320, (g, w, h) => {
     g.restore();
   }
 });
-const plateTex = s => tex("plate" + s, 128, 64, (g, w, h) => { g.fillStyle = "#dcdccf"; g.fillRect(0, 0, w, h); label(g, s, 64, 34, 38, "#1f2522", 800); });
+const plateTex = s => tex("plate" + s, 128, 64, (g, w, h) => { g.fillStyle = "#dcdccf"; g.fillRect(0, 0, w, h); label(g, s, 64, 34, vhs ? 58 : 38, vhs ? "#070a08" : "#1f2522", 800); });
 const floorSign = n => tex("fl" + n, 256, 256, (g, w, h) => { g.clearRect(0, 0, w, h); label(g, n + "F", 128, 130, 150, "#26352e", 800); });
 const exitTex = bad => tex("exit" + bad, 256, 100, (g, w, h) => {
   g.fillStyle = bad ? "#a51512" : "#12945a"; g.fillRect(0, 0, w, h); g.fillStyle = "#f3f7ee"; g.strokeStyle = "#f3f7ee"; g.lineWidth = 9; g.lineCap = "round";
@@ -244,21 +347,80 @@ const glowTex = () => tex("glow", 128, 128, g => { const r = g.createRadialGradi
 let renderer;
 try { renderer = new THREE.WebGLRenderer({ canvas: $("view"), antialias: true }); }
 catch { $("start").disabled = true; $("start").textContent = "この端末では3Dを表示できません"; throw new Error("WebGL unavailable"); }
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
 renderer.shadowMap.enabled = true;
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x020303); scene.fog = new THREE.FogExp2(0x020303, .055);
 const cam = new THREE.PerspectiveCamera(70, 1, .05, 50); cam.rotation.order = "YXZ"; scene.add(cam);
-scene.add(new THREE.HemisphereLight(0x55707a, 0x18201c, .34));
+const ambient = new THREE.HemisphereLight(0x55707a, 0x18201c, .34); scene.add(ambient);
 const torch = new THREE.SpotLight(0xffe6bd, 1.2, 24, .52, .75, 1.5);
 torch.castShadow = true; torch.shadow.mapSize.set(1024, 1024); torch.shadow.camera.near = .2; torch.shadow.bias = -.002;
 torch.position.set(.22, -.22, 0); torch.target.position.set(0, -.15, -5); cam.add(torch, torch.target);
 const exitLight = new THREE.PointLight(0x35d58c, .8, 9, 1.6); scene.add(exitLight);
 const vendLight = new THREE.PointLight(0xd0e8ee, .75, 7, 1.5); scene.add(vendLight);
+const lampLight = new THREE.PointLight(0xcfe6d8, 0, 6.5, 1.5); lampLight.position.set(0, 2.5, -4); scene.add(lampLight);
+
+/* ---------- 新しい画質：小さく描く → 減色・にじみ・ノイズ → ぼかさず拡大 ---------- */
+const small = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
+const shot = new THREE.WebGLRenderTarget(8, 8, { ...small, stencilBuffer: true });   // stencil付きにすると奥行きが24bitになり、面のちらつきを防げる
+const tape = new THREE.WebGLRenderTarget(8, 8, { ...small, depthBuffer: false });
+const snapGrid = { value: new THREE.Vector2(1, 1) }, snapOn = { value: 0 };
+function wobbly(shader) {                        // 頂点を画素の格子に吸着させる（PS1風の揺れ）
+  shader.uniforms.snapGrid = snapGrid; shader.uniforms.snapOn = snapOn;
+  shader.vertexShader = "uniform vec2 snapGrid; uniform float snapOn;\n" + shader.vertexShader.replace("#include <project_vertex>",
+    `#include <project_vertex>
+    if (snapOn > .0 && gl_Position.w > .05) gl_Position.xy = floor(gl_Position.xy / gl_Position.w * snapGrid + .5) / snapGrid * gl_Position.w;`);
+}
+const quadVert = "varying vec2 v; void main(){ v = uv; gl_Position = vec4(position.xy, 0., 1.); }";
+const tapeMat = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, vertexShader: quadVert,
+  uniforms: { src: { value: shot.texture }, px: { value: 0 }, t: { value: 0 }, colors: { value: 0 }, dither: { value: 0 }, noise: { value: 0 }, bleed: { value: 0 } },
+  fragmentShader: `precision highp float; varying vec2 v; uniform sampler2D src; uniform float px, t, colors, dither, noise, bleed;
+    float b2(vec2 a){ a = floor(a); return fract(a.x / 2. + a.y * a.y * .75); }
+    float b4(vec2 a){ return b2(a * .5) * .25 + b2(a); }
+    float hash(vec2 p){ p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+    vec3 cut(float o){                            // 減色とディザ。暗部がつぶれないよう、平方根の空間で段階を切る
+      vec3 c = sqrt(texture2D(src, v - vec2(o * px, 0.)).rgb);
+      c = floor(c * colors + (b4(gl_FragCoord.xy - vec2(o, 0.)) - .47) * dither + .5) / colors; return c * c; }
+    const vec3 Y = vec3(.299, .587, .114);
+    void main(){
+      vec3 a = cut(0.), m = (a + cut(1.) + cut(2.) + cut(3.)) * .25; float y = dot(a, Y);
+      vec3 c = y + mix(a - y, m - dot(m, Y), bleed);
+      c += (hash(gl_FragCoord.xy + t * 17.) - .5) * noise + (hash(vec2(gl_FragCoord.y, t * 7.)) - .5) * noise * .25;
+      gl_FragColor = vec4(c + .006, 1.); }` });
+const showMat = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, vertexShader: quadVert,
+  uniforms: { src: { value: tape.texture }, k: { value: 1 }, scan: { value: 0 } },
+  fragmentShader: `precision highp float; varying vec2 v; uniform sampler2D src; uniform float k, scan;
+    void main(){ gl_FragColor = vec4(texture2D(src, v).rgb * (1. - scan * step(fract(gl_FragCoord.y / k), .4)), 1.); }` });
+const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), tapeMat), quadScene = new THREE.Scene(), quadCam = new THREE.Camera();
+quad.frustumCulled = false; quadScene.add(quad);
+function draw(now) {
+  if (!vhs) { renderer.render(scene, cam); return; }
+  tapeMat.uniforms.t.value = calm ? 0 : Math.floor(now / 80) % 997;
+  renderer.setRenderTarget(shot); renderer.render(scene, cam);
+  renderer.shadowMap.autoUpdate = false;
+  quad.material = tapeMat; renderer.setRenderTarget(tape); renderer.render(quadScene, quadCam);
+  quad.material = showMat; renderer.setRenderTarget(null); renderer.render(quadScene, quadCam);
+  renderer.shadowMap.autoUpdate = true;
+}
+function applyLook() {                           // 今の画質に合わせて、照明と効果の値を入れる
+  document.body.classList.toggle("vhs", vhs);
+  for (const b of document.querySelectorAll(".look")) b.textContent = vhs ? "画質 新しい" : "画質 元";
+  ambient.intensity = vhs ? LOOK.ambient : .34; scene.fog.density = vhs ? LOOK.darkness : .055; lampLight.intensity = vhs ? LOOK.lamp : 0;
+  renderer.shadowMap.type = vhs ? THREE.BasicShadowMap : THREE.PCFShadowMap;
+  torch.shadow.mapSize.setScalar(vhs ? 512 : 1024); if (torch.shadow.map) { torch.shadow.map.dispose(); torch.shadow.map = null; }
+  const u = tapeMat.uniforms; u.colors.value = LOOK.colors; u.dither.value = LOOK.dither; u.noise.value = LOOK.noise; u.bleed.value = LOOK.bleed;
+  showMat.uniforms.scan.value = LOOK.scanlines; snapOn.value = calm || !LOOK.wobble ? 0 : 1; resize();
+}
 function resize() {
-  renderer.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight;
+  if (vhs) {
+    const tall = innerHeight * Math.min(devicePixelRatio, 2); let k = Math.max(1, Math.round(tall / LOOK.lines)), h = Math.round(tall / k);
+    if (h < 240 || h > 360) { h = Math.min(360, Math.max(240, LOOK.lines)); k = Math.ceil(tall / h); }
+    const w = Math.max(1, Math.round(h * innerWidth / innerHeight));
+    renderer.setPixelRatio(1); renderer.setSize(w * k, h * k, false); shot.setSize(w, h); tape.setSize(w, h);
+    tapeMat.uniforms.px.value = 1 / w; showMat.uniforms.k.value = k; snapGrid.value.set(w / 2 / (LOOK.wobble || 1), h / 2 / (LOOK.wobble || 1));
+  } else { renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75)); renderer.setSize(innerWidth, innerHeight, false); }
+  cam.aspect = innerWidth / innerHeight;
   cam.fov = cam.aspect < 1 ? 78 : 65; cam.updateProjectionMatrix();
 }
-addEventListener("resize", resize); resize();
+addEventListener("resize", resize); applyLook();
 
 /* ---------- 廊下を組み立てる ---------- */
 let hall, parts, anomaly = null, floor = 5;
@@ -274,15 +436,17 @@ function build(a) {
   // side: 1=右の壁, -1=左の壁
   const onWall = (side, w, h, mat, y, z, off = .02) => add(plane(w, h), mat, side * (W - off), y, z, -side * Math.PI / 2);
   const rep = (t, x, y) => { const c = t.clone(); c.needsUpdate = true; c.wrapS = c.wrapT = THREE.RepeatWrapping; c.repeat.set(x, y); return c; };
-  const wm = cache.wr = cache.wr || rep(wallTex(), 11, 1), fm = cache.fr = cache.fr || rep(floorTex(), 2, 20), cm = cache.cr = cache.cr || rep(ceilTex(), 3, 30);
-  onWall(1, L, H, phong({ map: wm }), H / 2, -L / 2, 0); onWall(-1, L, H, phong({ map: wm }), H / 2, -L / 2, 0);
-  add(plane(W * 2, L), phong({ map: fm, shininess: 60, specular: 0x3a3a34 }), 0, 0, -L / 2).rotation.x = -Math.PI / 2;
-  add(plane(W * 2, L), phong({ map: cm }), 0, H, -L / 2).rotation.x = Math.PI / 2;
+  const v = vhs ? "vhs:" : "", keep = (k, t, x, y) => cache[v + k] = cache[v + k] || rep(t(), x, y);
+  const wm = keep("wr", wallTex, vhs ? 2.75 : 11, 1), fm = keep("fr", floorTex, vhs ? 1 : 2, vhs ? 5 : 20), cm = keep("cr", ceilTex, vhs ? 1.5 : 3, vhs ? 15 : 30);
+  const cuts = vhs ? 30 : 1, long = (w, h, x, y) => new THREE.PlaneGeometry(w, h, x, y);    // 揺れで大きく歪まないよう、長い面を分割する
+  for (const s of [1, -1]) add(long(L, H, cuts, 1), phong({ map: wm }), s * W, H / 2, -L / 2, -s * Math.PI / 2);
+  add(long(W * 2, L, 1, cuts), phong({ map: fm, shininess: 60, specular: 0x3a3a34 }), 0, 0, -L / 2).rotation.x = -Math.PI / 2;
+  add(long(W * 2, L, 1, cuts), phong({ map: cm }), 0, H, -L / 2).rotation.x = Math.PI / 2;
 
   // 両端の扉
   for (const [z, ry] of [[0, Math.PI], [-L, 0]]) {
     const d = z ? 1 : -1;
-    add(plane(W * 2, H), phong({ map: wallTex() }), 0, H / 2, z, ry);
+    add(plane(W * 2, H), phong({ map: vhs ? keep("we", wallTex, .275, 1) : wallTex() }), 0, H / 2, z, ry);
     add(plane(1.9, 2.1), phong({ map: endDoorTex() }), 0, 1.05, z + d * .03, ry);
     add(plane(.85, .33), new THREE.MeshBasicMaterial({ map: exitTex(a === "exitsign" && !!z) }), 0, 2.4, z + d * .06, ry);
   }
@@ -338,17 +502,17 @@ function build(a) {
   const clock = new THREE.Group(); clock.position.set(-W + .03, 2.1, -6.5); clock.rotation.y = Math.PI / 2; hall.add(clock);
   clock.add(new THREE.Mesh(new THREE.CircleGeometry(.23, 32), phong({ map: face0 })));
   parts.hands = [[.1, .014, 0x111111], [.155, .009, 0x111111], [.18, .005, 0xa01a14]].map(([l, w, c], i) => {
-    const p = new THREE.Group(), m = new THREE.Mesh(plane(w, l), phong({ color: c })); m.position.y = l / 2; p.position.z = .006 + i * .004; p.add(m); clock.add(p); return p;
+    const p = new THREE.Group(), m = new THREE.Mesh(plane(vhs ? Math.max(w * 1.7, .016) : w, l), phong({ color: c })); m.position.y = l / 2; p.position.z = .006 + i * .004; p.add(m); clock.add(p); return p;
   });
 
   // 天井の蛍光灯（1本だけ点いている）
   parts.tubes = [-4, -10, -16, -22, -27].map((z, i) => {
     add(box(.2, .06, 1.2), phong({ color: 0x858a83 }), 0, H - .03, z);
-    const t = add(box(.07, .04, 1.1), new THREE.MeshBasicMaterial({ color: i === 3 ? 0xdbe9df : 0x2a2d2b }), 0, H - .08, z); return t;
+    const t = add(box(.07, .04, 1.1), new THREE.MeshBasicMaterial({ color: i === 3 || (vhs && i === 0) ? 0xdbe9df : 0x2a2d2b }), 0, H - .08, z); return t;
   });
   const tl = parts.tubeLight = new THREE.PointLight(0xcfe6d8, .55, 7, 1.5); tl.position.set(0, 2.5, -22); hall.add(tl);
 
-  const sprite = (t, w, h) => new THREE.Mesh(plane(w, h), phong({ map: t, transparent: true, alphaTest: .3, side: THREE.DoubleSide, emissive: 0x080808 }));
+  const sprite = (t, w, h) => new THREE.Mesh(plane(w, h), phong({ map: t, transparent: true, alphaTest: .3, side: THREE.DoubleSide, ...(vhs ? { emissive: 0xffffff, emissiveMap: t, emissiveIntensity: LOOK.figureGlow } : { emissive: 0x080808 }) }));
   if (a === "ceiling") {
     const hole = add(plane(.9, .9), new THREE.MeshBasicMaterial({ color: 0 }), .3, H - .005, -13); hole.rotation.x = Math.PI / 2;
     parts.hair = sprite(hairTex(), .7, 1.4); parts.hair.position.set(.3, H - .7, -13); hall.add(parts.hair);
@@ -357,6 +521,13 @@ function build(a) {
   if (a === "footprints") for (let i = 0; i < 34; i++) {
     const s = i % 2 ? 1 : -1, m = add(plane(.17, .34), new THREE.MeshBasicMaterial({ map: footTex(), transparent: true, depthWrite: false }), Math.sin(i * .25) * .3 + s * .12, .016, -5 - i * .62); m.rotation.x = -Math.PI / 2;
   }
+  if (vhs) hall.traverse(o => { if (o.isMesh) o.material.onBeforeCompile = wobbly; });
+}
+function setLook(on) {                           // 画質の切り替え。遊んでいる途中の状態は変えない
+  const r = parts?.runner, was = r && { p: r.position.clone(), c: parts.chasing };
+  vhs = on; try { localStorage.setItem(LOOK_KEY, on ? "vhs" : "original"); } catch {}
+  applyLook(); if (hall) build(anomaly);
+  if (was) { parts.runner.position.copy(was.p); parts.chasing = was.c; }
 }
 
 /* ---------- 音（録音ではなく計算で作る） ---------- */
@@ -418,6 +589,7 @@ view.addEventListener("contextmenu", e => e.preventDefault());
 const turn = () => { if (mode === "play" && !turnLeft) turnLeft = Math.PI; };
 $("turn").addEventListener("click", turn);
 $("sound").addEventListener("click", () => { soundOn = !soundOn; $("sound").textContent = soundOn ? "音 あり" : "音 なし"; if (master) master.gain.value = soundOn ? .8 : 0; });
+for (const b of document.querySelectorAll(".look")) b.addEventListener("click", () => setLook(!vhs));
 document.addEventListener("visibilitychange", () => { if (ac) document.hidden ? ac.suspend() : ac.resume(); });
 
 /* ---------- 進行 ---------- */
@@ -454,6 +626,7 @@ async function fail(note, scare) {
   mode = "fade"; mistakes++; floor = 5;
   if (scare) {
     const c = $("scare"), g = c.getContext("2d"); c.style.display = "block"; scream();
+    c.width = c.height = vhs ? 144 : 512; g.setTransform(c.width / 512, 0, 0, c.width / 512, 0, 0);
     for (let i = 0; i < (calm ? 1 : 16); i++) { g.fillStyle = "#050202"; g.fillRect(0, 0, 512, 512); face(g, 256 + rnd(-9, 9), 256 + rnd(-9, 9), 175 + i * 7); await wait(calm ? 600 : 42); }
     $("fade").classList.add("on"); c.style.display = "none";
   }
@@ -492,11 +665,11 @@ function frame(now) {
   cam.rotation.set(pitch, yaw + (mode === "title" ? Math.sin(secs * .3) * .05 : 0), 0);
 
   if (now > grainAt) {                           // ざらつきと、切れかけの蛍光灯
-    grainAt = now + 70; const d = gi.data; for (let i = 0; i < d.length; i += 4) { d[i] = d[i + 1] = d[i + 2] = Math.random() * 255; d[i + 3] = 255; } gg.putImageData(gi, 0, 0);
+    grainAt = now + 70; if (!vhs) { const d = gi.data; for (let i = 0; i < d.length; i += 4) { d[i] = d[i + 1] = d[i + 2] = Math.random() * 255; d[i + 3] = 255; } gg.putImageData(gi, 0, 0); }
     if (!calm) flick = Math.random() < .06 ? .15 : Math.min(1, flick + .3);
   }
   parts.tubeLight.intensity = .55 * flick; parts.tubes[3].material.color.setScalar(.2 + .7 * flick);
-  torch.intensity = parts.chasing && !calm ? 1.2 * (.55 + .45 * flick) : 1.2;
+  const power = vhs ? LOOK.torch : 1.2; torch.intensity = parts.chasing && !calm ? power * (.55 + .45 * flick) : power;
   const t = Math.floor(secs) * (Math.PI / 30), bad = anomaly === "clock";
   parts.hands[0].rotation.z = -Math.PI / 3 - .08; parts.hands[1].rotation.z = bad ? secs * 1.5 : -1; parts.hands[2].rotation.z = bad ? secs * 5 : -t;
   if (parts.hair) { parts.hair.rotation.y = Math.atan2(px - .3, pz + 13); parts.hair.rotation.z = Math.sin(secs * .9) * .04; }
@@ -509,7 +682,7 @@ function frame(now) {
     }
   }
   if (humGain) humGain.gain.value = .05 * Math.max(0, 1 - Math.abs(pz + 15) / 7);
-  renderer.render(scene, cam);
+  draw(now);
 }
 
 /* ---------- 起動 ---------- */
@@ -524,7 +697,7 @@ const hot = window.claude?.hot;
 hot?.snapshot?.(() => ({ f: mode === "title" || mode === "end" ? resume : floor }));
 hot?.ready ? hot.ready(boot) : boot(hot?.data);
 // 動作確認用：コンソールで gokai.show("runner") のように異変を指定できる
-window.gokai = { show: a => { place(a); mode = "play"; }, at: (x, z, y = 0, p = 0) => { px = x; pz = z; yaw = y; pitch = p; }, state: () => ({ mode, floor, anomaly, px, pz, yaw, seen: seen.size, tris: renderer.info.render.triangles, calls: renderer.info.render.calls }), list: ANOMALIES };
+window.gokai = { look: setLook, LOOK, show: a => { place(a); mode = "play"; }, at: (x, z, y = 0, p = 0) => { px = x; pz = z; yaw = y; pitch = p; }, state: () => ({ mode, floor, anomaly, px, pz, yaw, seen: seen.size, tris: renderer.info.render.triangles, calls: renderer.info.render.calls }), list: ANOMALIES };
 }
 </script>
 </body>

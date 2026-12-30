@@ -86,7 +86,8 @@ const LOOK = {
   grime: 1,            // 汚れ、染み、傷の濃さ。0〜1.5
   colors: 28,          // 色の段階数。少ないほど色がつぶれる
   dither: .8,          // ディザリング。0でなし、1で強め
-  wobble: 1,           // 頂点の揺れ（画素単位）。0でなし。2以上は酔いやすい
+  round: 1,            // 物の角の丸み。0に近いほど角ばる
+  wobble: .6,          // 頂点の揺れ（画素単位）。0でなし。2以上は酔いやすい
   noise: .035,         // フィルムノイズ
   scanlines: .13,      // 走査線の濃さ
   bleed: .55,          // 色のにじみ
@@ -193,6 +194,10 @@ function wear(g, w, h, rust) {                   // 扉の傷みを、元の絵�
   for (let i = 0; i < 14; i++) { g.strokeStyle = `rgba(${R() < .5 ? "22,16,10" : "176,160,126"},${rnd(.25, .6) * LOOK.grime})`; g.lineWidth = 3; const x = R() * w, y = rnd(h * .48, h * .95); g.beginPath(); g.moveTo(x, y); g.lineTo(x + rnd(-50, 50), y + rnd(-16, 40)); g.stroke(); }
   speck(g, w, h, 260, .36); const d = g.createLinearGradient(0, h * .82, 0, h); d.addColorStop(0, "rgba(12,10,6,0)"); d.addColorStop(1, "rgba(12,10,6,.7)"); g.fillStyle = d; g.fillRect(0, h * .82, w, h * .18);
 }
+function soft(g, x, y, w, h, r) {                // 角の丸い塗り（新しい画質だけ）
+  if (!vhs) { g.fillRect(x, y, w, h); return; }
+  r = Math.min(r * LOOK.round, w / 2, h / 2); g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.fill();
+}
 function dirt(g, w, h, n, a) {
   for (let i = 0; i < n; i++) {
     g.fillStyle = `rgba(${R() < .7 ? "20,18,12" : "255,255,240"},${R() * a})`;
@@ -228,8 +233,8 @@ const ceilTex = () => vhs ? tex("ceil", 512, 512, ceilVhs) : tex("ceil", 256, 25
 const doorTex = () => tex("door", 256, 512, (g, w, h) => {
   g.fillStyle = "#77684d"; g.fillRect(0, 0, w, h);
   for (let i = 0; i < 90; i++) { g.fillStyle = `rgba(35,24,10,${R() * .13})`; g.fillRect(R() * w, 0, rnd(1, 5), h); }
-  g.fillStyle = "#3a3224"; g.fillRect(70, 70, 116, 150);
-  g.fillStyle = "#07090a"; g.fillRect(80, 80, 96, 130);
+  g.fillStyle = "#3a3224"; soft(g, 70, 70, 116, 150, 20);
+  g.fillStyle = "#07090a"; soft(g, 80, 80, 96, 130, 16);
   g.fillStyle = "rgba(150,170,175,.13)"; g.beginPath(); g.moveTo(80, 170); g.lineTo(150, 80); g.lineTo(172, 80); g.lineTo(80, 200); g.fill();
   g.fillStyle = "#c2c4bd"; g.fillRect(18, 265, 14, 60);
   dirt(g, w, h, 300, .15); if (vhs) { wear(g, w, h, false); g.fillStyle = "#a9aaa0"; g.fillRect(16, 262, 18, 64); }
@@ -238,7 +243,7 @@ const endDoorTex = () => tex("enddoor", 512, 512, (g, w, h) => {
   g.fillStyle = "#59645f"; g.fillRect(0, 0, w, h); dirt(g, w, h, 700, .13);
   for (const x of [0, 256]) {
     g.strokeStyle = "#252b28"; g.lineWidth = 8; g.strokeRect(x + 4, 4, 248, 508);
-    g.fillStyle = "#070a09"; g.fillRect(x + 78, 80, 100, 150);
+    g.fillStyle = "#070a09"; soft(g, x + 78, 80, 100, 150, 24);
   }
   if (vhs) wear(g, w, h, true);
   g.fillStyle = "#b9beb8"; g.fillRect(222, 270, 12, 80); g.fillRect(278, 270, 12, 80);
@@ -328,11 +333,11 @@ const vendTex = bad => tex("vend" + bad, 256, 512, (g, w, h) => {
   g.fillStyle = bad ? "#1c0606" : "#d7e2e2"; g.fillRect(0, 0, w, h); g.fillStyle = bad ? "#380b0a" : "#f1f7f4"; g.fillRect(16, 20, 224, 270);
   const C = ["#b43a30","#2c6d9b","#d8a63a","#3f7d54","#6b4a32","#e6e6de"];
   for (let r = 0; r < 3; r++) for (let i = 0; i < 6; i++) {
-    const x = 25 + i * 36, y = 34 + r * 86; g.fillStyle = bad ? "#080303" : C[(i * 5 + r * 2) % 6]; g.fillRect(x, y, 25, 50);
+    const x = 25 + i * 36, y = 34 + r * 86; g.fillStyle = bad ? "#080303" : C[(i * 5 + r * 2) % 6]; soft(g, x, y, 25, 50, 8);
     if (bad) { g.fillStyle = "#ece4cf"; g.beginPath(); g.ellipse(x + 12, y + 24, 10, 6, 0, 0, 7); g.fill(); g.fillStyle = "#000"; g.beginPath(); g.arc(x + 12, y + 24, 4, 0, 7); g.fill(); }
-    g.fillStyle = bad ? "#ff3a25" : "#3a72c8"; g.fillRect(x + 4, y + 58, 17, 7);
+    g.fillStyle = bad ? "#ff3a25" : "#3a72c8"; soft(g, x + 4, y + 58, 17, 7, 3);
   }
-  g.fillStyle = "#222b2c"; g.fillRect(40, 400, 176, 66); g.fillRect(190, 310, 36, 60);
+  g.fillStyle = "#222b2c"; soft(g, 40, 400, 176, 66, 18); soft(g, 190, 310, 36, 60, 10);
 });
 const figureTex = () => tex("figure", 256, 1040, g => { g.clearRect(0, 0, 256, 1040); person(g, 128, 10, 2, false); });
 const faceTex = () => tex("face", 256, 256, g => { g.fillStyle = "#030303"; g.fillRect(0, 0, 256, 256); face(g, 128, 128, 105); });
@@ -422,6 +427,35 @@ function resize() {
 }
 addEventListener("resize", resize); applyLook();
 
+/* ---------- 新しい画質：角を丸めた形 ---------- */
+function roundBox(x, y, z, r) {                  // 角の丸い箱
+  const g = new THREE.BoxGeometry(1, 1, 1, 5, 5, 5), p = g.attributes.position, n = g.attributes.normal, d = new THREE.Vector3(), q = new THREE.Vector3();
+  r = Math.max(.001, Math.min(r * LOOK.round, x * .49, y * .49, z * .49));
+  const at = (v, size) => { const i = Math.round((v + .5) * 5), h = size / 2; return i < 3 ? -h + r * i / 2 : h - r * (5 - i) / 2; };
+  for (let i = 0; i < p.count; i++) {
+    d.set(at(p.getX(i), x), at(p.getY(i), y), at(p.getZ(i), z));
+    q.set(Math.max(-x / 2 + r, Math.min(x / 2 - r, d.x)), Math.max(-y / 2 + r, Math.min(y / 2 - r, d.y)), Math.max(-z / 2 + r, Math.min(z / 2 - r, d.z)));
+    d.sub(q).normalize(); n.setXYZ(i, d.x, d.y, d.z); q.addScaledVector(d, r); p.setXYZ(i, q.x, q.y, q.z);
+  }
+  return g;
+}
+function roundPath(path, w, h, r) {              // 角の丸い四角の輪郭（中心が原点）
+  const x = w / 2, y = h / 2; r = Math.max(.001, Math.min(r * LOOK.round, x, y));
+  path.moveTo(-x + r, -y); path.lineTo(x - r, -y); path.quadraticCurveTo(x, -y, x, -y + r); path.lineTo(x, y - r); path.quadraticCurveTo(x, y, x - r, y);
+  path.lineTo(-x + r, y); path.quadraticCurveTo(-x, y, -x, y - r); path.lineTo(-x, -y + r); path.quadraticCurveTo(-x, -y, -x + r, -y); return path;
+}
+const extrude = (shape, depth) => new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: .014, bevelSize: .012, bevelSegments: 2, curveSegments: 4 });
+function frameGeo(w, h, t, r, depth) {           // 窓や額の枠
+  const s = roundPath(new THREE.Shape(), w, h, r); s.holes.push(roundPath(new THREE.Path(), w - t * 2, h - t * 2, r)); return extrude(s, depth);
+}
+function doorway(w, h, t, r, depth) {            // 上の角が丸い、扉の枠（下端が原点）
+  r *= LOOK.round; const s = new THREE.Shape(), x = w / 2, i = x - t, k = h - t;
+  s.moveTo(-x, 0); s.lineTo(-x, h - r); s.quadraticCurveTo(-x, h, -x + r, h); s.lineTo(x - r, h); s.quadraticCurveTo(x, h, x, h - r); s.lineTo(x, 0);
+  s.lineTo(i, 0); s.lineTo(i, k - r); s.quadraticCurveTo(i, k, i - r, k); s.lineTo(-i + r, k); s.quadraticCurveTo(-i, k, -i, k - r); s.lineTo(-i, 0); s.lineTo(-x, 0);
+  return extrude(s, depth);
+}
+const rod = (r, l, n = 8) => new THREE.CylinderGeometry(r, r, l, n);
+
 /* ---------- 廊下を組み立てる ---------- */
 let hall, parts, anomaly = null, floor = 5;
 const obstacles = [{ s: 1, z0: -15.7, z1: -14.3, x: .72 }, { s: -1, z0: -17.6, z1: -15.4, x: .98 }, { s: -1, z0: -21.9, z1: -21.1, x: 1.0 }];
@@ -435,6 +469,8 @@ function build(a) {
   const plane = (w, h) => new THREE.PlaneGeometry(w, h), box = (x, y, z) => new THREE.BoxGeometry(x, y, z);
   // side: 1=右の壁, -1=左の壁
   const onWall = (side, w, h, mat, y, z, off = .02) => add(plane(w, h), mat, side * (W - off), y, z, -side * Math.PI / 2);
+  const fix = (geo, mat, y, z, off, side = 1, shadow = false) => add(geo, mat, side * (W - off), y, z, -side * Math.PI / 2, shadow);   // 壁に形を取りつける
+  const rbox = (x, y, z, r) => vhs ? roundBox(x, y, z, r) : box(x, y, z);
   const rep = (t, x, y) => { const c = t.clone(); c.needsUpdate = true; c.wrapS = c.wrapT = THREE.RepeatWrapping; c.repeat.set(x, y); return c; };
   const v = vhs ? "vhs:" : "", keep = (k, t, x, y) => cache[v + k] = cache[v + k] || rep(t(), x, y);
   const wm = keep("wr", wallTex, vhs ? 2.75 : 11, 1), fm = keep("fr", floorTex, vhs ? 1 : 2, vhs ? 5 : 20), cm = keep("cr", ceilTex, vhs ? 1.5 : 3, vhs ? 15 : 30);
@@ -443,12 +479,23 @@ function build(a) {
   add(long(W * 2, L, 1, cuts), phong({ map: fm, shininess: 60, specular: 0x3a3a34 }), 0, 0, -L / 2).rotation.x = -Math.PI / 2;
   add(long(W * 2, L, 1, cuts), phong({ map: cm }), 0, H, -L / 2).rotation.x = Math.PI / 2;
 
+  if (vhs) for (const s of [1, -1]) {            // 天井ぎわの丸みと、床ぎわの巾木
+    const q = .2 * LOOK.round + .01, cove = add(new THREE.CylinderGeometry(q, q, L, 5, cuts, true, s > 0 ? 0 : Math.PI * 1.5, Math.PI / 2), phong({ color: 0x8f8a74, side: THREE.BackSide }), s * (W - q), H - q, -L / 2);
+    cove.rotation.x = -Math.PI / 2;
+    const base = add(new THREE.CylinderGeometry(.045, .045, L, 6, cuts), phong({ color: 0x23271f }), s * W, .06, -L / 2); base.rotation.x = Math.PI / 2;
+  }
+
   // 両端の扉
   for (const [z, ry] of [[0, Math.PI], [-L, 0]]) {
     const d = z ? 1 : -1;
     add(plane(W * 2, H), phong({ map: vhs ? keep("we", wallTex, .275, 1) : wallTex() }), 0, H / 2, z, ry);
     add(plane(1.9, 2.1), phong({ map: endDoorTex() }), 0, 1.05, z + d * .03, ry);
     add(plane(.85, .33), new THREE.MeshBasicMaterial({ map: exitTex(a === "exitsign" && !!z) }), 0, 2.4, z + d * .06, ry);
+    if (vhs) {
+      add(doorway(2.08, 2.19, .1, .09, .05), phong({ color: 0x3a423d }), 0, 0, z, ry, true);
+      add(roundBox(.95, .42, .1, .05), phong({ color: 0x59605a }), 0, 2.4, z, ry);
+      for (const x of [-.13, .13]) add(roundBox(.04, .34, .05, .02), phong({ color: 0xa5aaa4, shininess: 50, specular: 0x555555 }), x, .92, z + d * .07);
+    }
   }
   exitLight.position.set(0, 2.2, -L + .7); exitLight.color.set(a === "exitsign" ? 0xff2418 : 0x35d58c);
   onWall(1, .8, .8, phong({ map: floorSign(floor), transparent: true }), 1.75, -3.1);
@@ -457,7 +504,8 @@ function build(a) {
   [-4, -9, -14, -19, -24].forEach((z, i) => {
     const mode = a === "moon" ? "moon" : a === "outside" && i === 2 ? "outside" : a === "hands" && i === 1 ? "hands" : "";
     onWall(-1, 2.6, 1.5, new THREE.MeshBasicMaterial({ map: windowTex(mode), color: 0xb5b5b5 }), 1.6, z, .03);
-    add(box(.14, .05, 2.7), phong({ color: 0x8d938d }), -W + .07, .83, z);
+    add(rbox(.14, .05, 2.7, .025), phong({ color: 0x8d938d }), -W + .07, .83, z);
+    if (vhs) { fix(frameGeo(2.7, 1.6, .09, .13, .05), phong({ color: 0x8b8f86 }), 1.6, z, 0, -1); fix(roundBox(.075, 1.46, .07, .03), phong({ color: 0x8b8f86 }), 1.6, z, .035, -1); }
     const p = add(plane(1.7, 2.8), new THREE.MeshBasicMaterial({ map: glowTex(), color: a === "moon" ? 0x4a0d08 : 0x14242b, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }), -.35, .012, z);
     p.rotation.x = -Math.PI / 2;
   });
@@ -468,47 +516,71 @@ function build(a) {
     onWall(1, 1.12, 2.08, new THREE.MeshBasicMaterial({ color: 0x010101 }), 1.04, z, .015);
     if (ajar) onWall(1, .5, .5, phong({ map: faceTex(), color: 0x8f8f86 }), 1.5, z + .33, .02);
     onWall(1, 1.05, 2.02, phong({ map: doorTex() }), 1.01, z - (ajar ? .42 : 0), .05);
+    if (vhs) {
+      const dz = z - (ajar ? .42 : 0);
+      fix(doorway(1.32, 2.18, .11, .1, .08), phong({ color: 0x3d3f34 }), 0, z, 0, 1, true);
+      fix(frameGeo(.5, .61, .045, .07, .005), phong({ color: 0x40382a }), 1.45, dz, .05);
+      add(roundBox(.045, .24, .05, .02), phong({ color: 0xa9aaa0, shininess: 50, specular: 0x555555 }), W - .075, .86, dz - .42);
+    } else {
     for (const s of [-1, 1]) add(box(.09, 2.14, .09), phong({ color: 0x34372f }), W - .04, 1.07, z + s * .6, 0, true);
     add(box(.09, .09, 1.29), phong({ color: 0x34372f }), W - .04, 2.12, z);
+    }
     onWall(1, .42, .21, phong({ map: plateTex(num) }), 2.33, z);
     if (a === "peek" && i === 1) parts.peek = onWall(1, .34, .46, phong({ map: faceTex(), color: 0x8f8f86, emissive: 0x0c0c0b }), 1.46, z, .06);
     if (a === "shoes" && i === 1) for (const s of [-1, 1]) {
       const m = phong({ color: 0xa01512, shininess: 70, specular: 0x777777 });
-      add(box(.27, .06, .1), m, 1.12, .03, z + s * .08, 0, true); add(box(.1, .13, .1), m.clone(), 1.03, .07, z + s * .08, 0, true);
+      add(rbox(.27, .07, .1, .034), m, 1.12, .03, z + s * .08, 0, true); add(rbox(.11, .14, .1, .045), m.clone(), 1.03, .07, z + s * .08, 0, true);
     }
   });
 
   onWall(1, 1.9, 1.2, phong({ map: boardTex(a === "posters") }), 1.6, -8.75);
   onWall(1, .66, .88, phong({ map: portraitTex(a === "portrait") }), 1.7, -22);
 
+  if (vhs) {
+    fix(frameGeo(1.98, 1.28, .06, .07, .02), phong({ color: 0x4f3d24 }), 1.6, -8.75, .01);
+    fix(frameGeo(.74, .96, .06, .06, .03), phong({ color: 0x5d451f, shininess: 30, specular: 0x333322 }), 1.7, -22, .01);
+  }
+
   // 自動販売機
   const vb = a === "vending";
-  add(box(.68, 1.85, 1.1), phong({ color: vb ? 0x1b0505 : 0xaab4b3 }), W - .34, .925, -15, 0, true);
-  onWall(1, 1.02, 1.75, new THREE.MeshBasicMaterial({ map: vendTex(vb), color: 0xbdbdbd }), .93, -15, .69);
+  add(rbox(.68, 1.85, 1.1, .1), phong({ color: vb ? 0x1b0505 : 0xaab4b3, ...(vhs ? { shininess: 40, specular: 0x333333 } : {}) }), W - .34, .925, -15, 0, true);
+  if (vhs) {
+    const face = new THREE.ShapeGeometry(roundPath(new THREE.Shape(), .96, 1.7, .08), 4), pos = face.attributes.position, uv = face.attributes.uv;
+    for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / .96 + .5, pos.getY(i) / 1.7 + .5);
+    fix(face, new THREE.MeshBasicMaterial({ map: vendTex(vb), color: 0xbdbdbd }), .93, -15, .69);
+    fix(frameGeo(.92, 1.0, .035, .07, .006), phong({ color: vb ? 0x3a0c0a : 0x9aa5a4 }), 1.255, -15, .69);
+  } else onWall(1, 1.02, 1.75, new THREE.MeshBasicMaterial({ map: vendTex(vb), color: 0xbdbdbd }), .93, -15, .69);
   vendLight.position.set(.35, 1.3, -15); vendLight.color.set(vb ? 0xff2a18 : 0xd0e8ee);
 
   // 消火器・長椅子・植木
   const fire = phong({ color: a === "extinguisher" ? 0x1a4fb0 : 0xb21c16, shininess: 70, specular: 0x666666 });
   add(new THREE.CylinderGeometry(.085, .085, .46, 14), fire, -1.34, .25, -11.5, 0, true);
   add(new THREE.CylinderGeometry(.03, .06, .1, 10), phong({ color: 0x17191a }), -1.34, .53, -11.5, 0, true);
-  add(box(.1, .03, .05), phong({ color: 0x17191a }), -1.3, .58, -11.5);
-  add(box(.42, .07, 1.9), phong({ color: 0x5a4027 }), -1.25, .43, -16.5, 0, true);
-  for (const s of [-.8, .8]) add(box(.36, .4, .06), phong({ color: 0x2b2f2d }), -1.25, .2, -16.5 + s, 0, true);
+  add(rbox(.1, .03, .05, .014), phong({ color: 0x17191a }), -1.3, .58, -11.5);
+  if (vhs) {
+    const top = add(new THREE.SphereGeometry(.085, 12, 6, 0, 7, 0, Math.PI / 2), fire.clone(), -1.34, .47, -11.5); top.scale.y = .6;
+    const hose = add(new THREE.TorusGeometry(.13, .012, 5, 10, Math.PI), phong({ color: 0x17191a }), -1.25, .42, -11.5); hose.rotation.z = -Math.PI / 2;
+  }
+  add(rbox(.42, .07, 1.9, .034), phong({ color: 0x5a4027 }), -1.25, .43, -16.5, 0, true);
+  for (const s of [-.8, .8]) if (vhs) for (const x of [-.14, .14]) add(rod(.022, .4), phong({ color: 0x2b2f2d }), -1.25 + x, .2, -16.5 + s, 0, true);
+  else add(box(.36, .4, .06), phong({ color: 0x2b2f2d }), -1.25, .2, -16.5 + s, 0, true);
+  if (vhs) { const rim = add(new THREE.TorusGeometry(.165, .02, 6, 14), phong({ color: 0x857e6e }), -1.25, .32, -21.5); rim.rotation.x = Math.PI / 2; }
   add(new THREE.CylinderGeometry(.17, .13, .32, 14), phong({ color: 0x7c7566 }), -1.25, .16, -21.5, 0, true);
-  for (let i = 0; i < 9; i++) { const l = add(new THREE.ConeGeometry(.045, .75, 4), phong({ color: 0x274332 }), -1.25 + Math.cos(i * 2.4) * .1, .65, -21.5 + Math.sin(i * 2.4) * .12, 0, true); l.rotation.set(Math.sin(i * 2.4) * .38, 0, -Math.cos(i * 2.4) * .38); }
+  for (let i = 0; i < 9; i++) { const l = add(new THREE.ConeGeometry(.045, .75, vhs ? 7 : 4), phong({ color: 0x274332 }), -1.25 + Math.cos(i * 2.4) * .1, .65, -21.5 + Math.sin(i * 2.4) * .12, 0, true); l.rotation.set(Math.sin(i * 2.4) * .38, 0, -Math.cos(i * 2.4) * .38); }
 
   // 時計
   const face0 = tex("clock", 256, 256, g => { g.fillStyle = "#1b1e1c"; g.beginPath(); g.arc(128, 128, 127, 0, 7); g.fill(); g.fillStyle = "#e0dfd1"; g.beginPath(); g.arc(128, 128, 115, 0, 7); g.fill(); for (let i = 1; i < 13; i++) label(g, i, 128 + Math.sin(i * Math.PI / 6) * 92, 128 - Math.cos(i * Math.PI / 6) * 92, 26, "#20231f"); });
   const clock = new THREE.Group(); clock.position.set(-W + .03, 2.1, -6.5); clock.rotation.y = Math.PI / 2; hall.add(clock);
   clock.add(new THREE.Mesh(new THREE.CircleGeometry(.23, 32), phong({ map: face0 })));
+  if (vhs) clock.add(new THREE.Mesh(new THREE.TorusGeometry(.225, .02, 6, 24), phong({ color: 0x1b1e1c, shininess: 40, specular: 0x444444 })));
   parts.hands = [[.1, .014, 0x111111], [.155, .009, 0x111111], [.18, .005, 0xa01a14]].map(([l, w, c], i) => {
     const p = new THREE.Group(), m = new THREE.Mesh(plane(vhs ? Math.max(w * 1.7, .016) : w, l), phong({ color: c })); m.position.y = l / 2; p.position.z = .006 + i * .004; p.add(m); clock.add(p); return p;
   });
 
   // 天井の蛍光灯（1本だけ点いている）
   parts.tubes = [-4, -10, -16, -22, -27].map((z, i) => {
-    add(box(.2, .06, 1.2), phong({ color: 0x858a83 }), 0, H - .03, z);
-    const t = add(box(.07, .04, 1.1), new THREE.MeshBasicMaterial({ color: i === 3 || (vhs && i === 0) ? 0xdbe9df : 0x2a2d2b }), 0, H - .08, z); return t;
+    add(rbox(.2, .06, 1.2, .028), phong({ color: 0x858a83 }), 0, H - .03, z);
+    const t = add(vhs ? rod(.03, 1.1).rotateX(Math.PI / 2) : box(.07, .04, 1.1), new THREE.MeshBasicMaterial({ color: i === 3 || (vhs && i === 0) ? 0xdbe9df : 0x2a2d2b }), 0, H - .08, z); return t;
   });
   const tl = parts.tubeLight = new THREE.PointLight(0xcfe6d8, .55, 7, 1.5); tl.position.set(0, 2.5, -22); hall.add(tl);
 

@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>五階</title>
+<meta name="claude:search" content="夜の大学の校舎を懐中電灯で歩く、一人称視点の短いホラーゲーム。いつもと違う異変を見つけたら引き返し、なければ奥へ進む異変探し。スマホの指操作とキーボードで遊べる。怖い演出と急な音がある。">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;800&display=swap">
+<style>
+:root{color-scheme:dark;--ink:#e6e8df;--dim:#a3aaa0;--exit:#54d69a}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#050706}
+body{color:var(--ink);font:500 16px/1.8 "Shippori Mincho","Hiragino Mincho ProN","Yu Mincho",serif;
+ -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
+#view,#grain,#shade,#fade,#scare,.panel{position:fixed;inset:0;width:100%;height:100%}
+#view{touch-action:none;display:block}
+#grain{pointer-events:none;opacity:.1;mix-blend-mode:screen;image-rendering:pixelated}
+#shade{pointer-events:none;background:radial-gradient(ellipse at center,transparent 45%,rgba(0,0,0,.75))}
+#fade{pointer-events:none;background:#000;opacity:0;transition:opacity .45s;display:grid;place-content:center;text-align:center;padding:24px}
+#fade.on{opacity:1}
+#fade b{font-size:52px;font-weight:800;line-height:1.2}
+#fade span{color:var(--dim);min-height:1.8em}
+#scare{pointer-events:none;display:none;background:#000;object-fit:cover}
+.panel{display:flex;flex-direction:column;justify-content:flex-end;padding:24px 24px 40px;overflow:auto;
+ background:linear-gradient(transparent 5%,rgba(3,5,4,.88) 62%)}
+.panel>div{width:100%;max-width:440px;margin:auto auto 0}
+.panel h1{font-size:clamp(72px,24vw,120px);font-weight:800;line-height:1;margin-bottom:16px}
+.panel h2{word-break:auto-phrase;text-wrap:balance;font-size:34px;font-weight:800;line-height:1.35;margin-bottom:14px}
+.panel p{margin-bottom:12px}
+.rule{font-weight:800;font-size:18px}
+.small{font-size:14px;color:var(--dim);line-height:1.7}
+button{font:inherit;color:inherit;background:none;border:1px solid rgba(230,232,223,.5);min-height:48px;padding:8px 20px;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:2px solid var(--exit);outline-offset:3px}
+.main{width:100%;background:var(--ink);color:#0a0d0b;font-weight:800;font-size:18px;margin:8px 0 14px}
+#hud button{position:fixed;background:rgba(5,8,6,.55)}
+#turn{right:20px;bottom:36px;height:76px;width:76px;border-radius:50%;padding:0!important;font-size:14px;line-height:1.3}
+#sound{right:16px;top:16px;font-size:14px;padding:4px 14px;min-height:44px}
+#stick{position:fixed;left:24px;bottom:36px;width:112px;height:112px;border:1px solid rgba(230,232,223,.35);border-radius:50%;pointer-events:none}
+#stick i{position:absolute;left:36px;top:36px;width:40px;height:40px;border-radius:50%;background:rgba(230,232,223,.35)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="夜の校舎の廊下"></canvas>
+<canvas id="grain" width="160" height="160" aria-hidden="true"></canvas>
+<div id="shade"></div>
+<div id="hud" hidden>
+  <div id="stick"><i id="knob"></i></div>
+  <button id="turn" type="button">振り<br>向く</button>
+  <button id="sound" type="button">音 あり</button>
+</div>
+<section id="title" class="panel"><div>
+  <h1>五階</h1>
+  <p>目が覚めると、夜の校舎の五階にいた。</p>
+  <p class="rule">いつもと違うものがあれば、引き返す。<br>何もなければ、奥の扉へ進む。</p>
+  <button id="start" class="main" type="button">廊下を歩く</button>
+  <p class="small">左下のスティックで歩き、画面をなぞって見回す。パソコンはWASDとマウス。<br>怖い演出、点滅、急な大きい音があります。イヤホン推奨。</p>
+</div></section>
+<section id="end" class="panel" hidden><div>
+  <h2>外に出た。<br>振り返ると、校舎は四階建てだった。</h2>
+  <p id="result"></p>
+  <button id="again" class="main" type="button">もう一度、中へ</button>
+</div></section>
+<div id="fade" role="status"><b id="floorText"></b><span id="note"></span></div>
+<canvas id="scare" width="512" height="512" aria-hidden="true"></canvas>
+
+<script src="three.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const L = 30, W = 1.5, H = 2.8;                 // 廊下の長さ・幅の半分・高さ
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+// 異変の一覧。増やすときは、ここに足して build() の中に見た目を書く
+const ANOMALIES = ["portrait","clock","ajar","extinguisher","exitsign","rooms","outside","runner",
+  "hands","vending","ceiling","shoes","peek","footprints","posters","moon"];
+
+/* ---------- 保存 ---------- */
+const KEY = "gokai-seen";
+let seen = new Set();
+try { seen = new Set(JSON.parse(localStorage.getItem(KEY) || "[]").filter(a => ANOMALIES.includes(a))); } catch {}
+const saveSeen = () => { try { localStorage.setItem(KEY, JSON.stringify([...seen])); } catch {} };
+
+/* ---------- 絵（すべてコードで描く） ---------- */
+const cache = {};
+function tex(key, w, h, draw) {
+  if (cache[key]) return cache[key];
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  draw(c.getContext("2d"), w, h);
+  const t = new THREE.CanvasTexture(c); t.anisotropy = 4;
+  return cache[key] = t;
+}
+function dirt(g, w, h, n, a) {
+  for (let i = 0; i < n; i++) {
+    g.fillStyle = `rgba(${Math.random() < .7 ? "20,18,12" : "255,255,240"},${Math.random() * a})`;
+    const s = rnd(1, 4); g.fillRect(Math.random() * w, Math.random() * h, s, s * rnd(.5, 3));
+  }
+}
+const label = (g, s, x, y, size, color, weight = 700) => {
+  g.fillStyle = color; g.font = `${weight} ${size}px sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(s, x, y);
+};
+const wallTex = () => tex("wall", 512, 512, (g, w, h) => {
+  g.fillStyle = "#b9b6a4"; g.fillRect(0, 0, w, h);
+  g.fillStyle = "#6f8278"; g.fillRect(0, h * .6, w, h * .4);
+  g.fillStyle = "#4d5b54"; g.fillRect(0, h * .59, w, 7);
+  g.fillStyle = "#2f3633"; g.fillRect(0, h - 20, w, 20);
+  dirt(g, w, h, 1500, .09);
+  for (let i = 0; i < 9; i++) {                 // 雨だれのしみ
+    const x = Math.random() * w, l = rnd(60, 260), d = g.createLinearGradient(0, 0, 0, l);
+    d.addColorStop(0, "rgba(50,42,22,.25)"); d.addColorStop(1, "rgba(50,42,22,0)");
+    g.fillStyle = d; g.fillRect(x, 0, rnd(5, 24), l);
+  }
+});
+const floorTex = () => tex("floor", 512, 512, (g, w, h) => {
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+    const v = 92 + rnd(-7, 7) + ((x + y) % 2) * 12;
+    g.fillStyle = `rgb(${v},${v + 3},${v - 8})`; g.fillRect(x * 128, y * 128, 127, 127);
+  }
+  dirt(g, w, h, 1300, .14);
+});
+const ceilTex = () => tex("ceil", 256, 256, (g, w, h) => {
+  g.fillStyle = "#8d8d82"; g.fillRect(0, 0, w, h); dirt(g, w, h, 1100, .25);
+  g.strokeStyle = "#55564e"; g.lineWidth = 3; g.strokeRect(0, 0, w, h);
+});
+const doorTex = () => tex("door", 256, 512, (g, w, h) => {
+  g.fillStyle = "#77684d"; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 90; i++) { g.fillStyle = `rgba(35,24,10,${Math.random() * .13})`; g.fillRect(Math.random() * w, 0, rnd(1, 5), h); }
+  g.fillStyle = "#3a3224"; g.fillRect(70, 70, 116, 150);
+  g.fillStyle = "#07090a"; g.fillRect(80, 80, 96, 130);
+  g.fillStyle = "rgba(150,170,175,.13)"; g.beginPath(); g.moveTo(80, 170); g.lineTo(150, 80); g.lineTo(172, 80); g.lineTo(80, 200); g.fill();
+  g.fillStyle = "#c2c4bd"; g.fillRect(18, 265, 14, 60);
+  dirt(g, w, h, 300, .15);
+});
+const endDoorTex = () => tex("enddoor", 512, 512, (g, w, h) => {
+  g.fillStyle = "#59645f"; g.fillRect(0, 0, w, h); dirt(g, w, h, 700, .13);
+  for (const x of [0, 256]) {
+    g.strokeStyle = "#252b28"; g.lineWidth = 8; g.strokeRect(x + 4, 4, 248, 508);
+    g.fillStyle = "#070a09"; g.fillRect(x + 78, 80, 100, 150);
+  }
+  g.fillStyle = "#b9beb8"; g.fillRect(222, 270, 12, 80); g.fillRect(278, 270, 12, 80);
+});
+const windowTex = mode => tex("win" + mode, 512, 320, (g, w, h) => {
+  const s = g.createLinearGradient(0, 0, 0, h); const red = mode === "moon";
+  s.addColorStop(0, red ? "#1b0606" : "#0b1620"); s.addColorStop(1, red ? "#381010" : "#1a2c36");
+  g.fillStyle = s; g.fillRect(0, 0, w, h);
+  const r = red ? 74 : 17, mx = red ? 270 : 372, my = red ? 120 : 62;
+  const m = g.createRadialGradient(mx, my, r * .8, mx, my, r * 3);
+  m.addColorStop(0, red ? "rgba(255,50,30,.5)" : "rgba(200,220,230,.4)"); m.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = m; g.fillRect(0, 0, w, h);
+  g.fillStyle = red ? "#d2442f" : "#dfe7e6"; g.beginPath(); g.arc(mx, my, r, 0, 7); g.fill();
+  g.fillStyle = "#04070a";                      // 遠くの町並み
+  for (let x = 0; x < w; x += 34) g.fillRect(x, h - 40 - (x * 37 % 46), 34, 100);
+  if (mode === "outside") person(g, 170, 40, 1.05, true);
+  if (mode === "hands") for (const [x, y, a] of [[110,150,-.2],[185,120,.15],[330,190,.3],[400,130,-.3],[260,230,0],[70,240,.4]]) hand(g, x, y, a);
+  g.strokeStyle = "#8d938d"; g.lineWidth = 14; g.strokeRect(7, 7, w - 14, h - 14); g.fillStyle = "#8d938d"; g.fillRect(w / 2 - 6, 0, 12, h);
+});
+function hand(g, x, y, a) {
+  g.save(); g.translate(x, y); g.rotate(a); g.fillStyle = "rgba(205,214,205,.62)";
+  g.beginPath(); g.ellipse(0, 0, 17, 21, 0, 0, 7); g.fill();
+  [[-15,-32,-.25,24],[-5,-42,-.08,28],[6,-42,.08,27],[16,-32,.25,22],[25,-3,1,17]].forEach(([p, q, r, l]) => { g.beginPath(); g.ellipse(p, q, 5, l * .62, r, 0, 7); g.fill(); });
+  g.fillRect(-3, 20, 2, 34); g.fillRect(8, 16, 2, 50); g.restore();
+}
+function face(g, x, y, r) {                      // 白い顔
+  g.save(); g.translate(x, y); g.scale(r / 100, r / 100);
+  let f = g.createRadialGradient(0, -5, 15, 0, 0, 125);
+  f.addColorStop(0, "#d5d2c3"); f.addColorStop(.65, "#8f8d80"); f.addColorStop(1, "#1d1f1c");
+  g.fillStyle = f; g.beginPath(); g.ellipse(0, 0, 76, 108, 0, 0, 7); g.fill();
+  for (const s of [-1, 1]) {
+    f = g.createRadialGradient(s * 31, -20, 7, s * 31, -20, 31);
+    f.addColorStop(0, "#000"); f.addColorStop(.55, "rgba(4,2,2,.95)"); f.addColorStop(1, "rgba(20,8,6,0)");
+    g.fillStyle = f; g.beginPath(); g.ellipse(s * 31, -18, 29, 32, 0, 0, 7); g.fill();
+    g.fillStyle = "#f4f1df"; g.beginPath(); g.arc(s * 30, -17, 3.2, 0, 7); g.fill();
+    g.strokeStyle = "rgba(15,5,4,.6)"; g.lineWidth = 3; g.beginPath(); g.moveTo(s * 32, 5); g.quadraticCurveTo(s * 39, 35, s * 34, 70); g.stroke();
+  }
+  f = g.createRadialGradient(0, 58, 4, 0, 58, 36); f.addColorStop(0, "#000"); f.addColorStop(.7, "#080202"); f.addColorStop(1, "rgba(30,8,6,0)");
+  g.fillStyle = f; g.beginPath(); g.ellipse(0, 58, 23, 40, 0, 0, 7); g.fill();
+  g.restore();
+}
+function person(g, x, y, k, pale) {              // 背の高すぎる人影
+  g.save(); g.translate(x, y); g.scale(k, k);
+  g.fillStyle = pale ? "#020303" : "#171a1c";
+  g.beginPath(); g.moveTo(-10, 60); g.quadraticCurveTo(-46, 68, -47, 110); g.lineTo(-55, 300); g.lineTo(-44, 302); g.lineTo(-30, 150);
+  g.lineTo(-29, 510); g.lineTo(-5, 510); g.lineTo(0, 300); g.lineTo(5, 510); g.lineTo(29, 510); g.lineTo(30, 150); g.lineTo(44, 302); g.lineTo(55, 300);
+  g.lineTo(47, 110); g.quadraticCurveTo(46, 68, 10, 60); g.fill();
+  g.fillStyle = "#b7b4a6"; g.beginPath(); g.moveTo(-9, 60); g.lineTo(0, 100); g.lineTo(9, 60); g.fill();
+  g.fillStyle = "#0a0b0b"; g.beginPath(); g.ellipse(0, 30, 28, 36, 0, 0, 7); g.fill();
+  face(g, 2, 35, 30);
+  g.fillStyle = "#b7b4a6"; for (const s of [-1, 1]) for (let i = 0; i < 4; i++) g.fillRect(s * 49 - 6 + i * 3.4, 298, 2.2, 30);
+  g.restore();
+}
+const portraitTex = bad => tex("portrait" + bad, 256, 340, (g, w, h) => {
+  g.fillStyle = "#54401f"; g.fillRect(0, 0, w, h); g.fillStyle = "#29332c"; g.fillRect(20, 20, 216, 250);
+  g.fillStyle = "#15191b"; g.beginPath(); g.ellipse(128, 285, 88, 92, 0, Math.PI, 0); g.fill();
+  g.fillStyle = "#d5d3c5"; g.beginPath(); g.moveTo(110, 196); g.lineTo(128, 262); g.lineTo(146, 196); g.fill();
+  if (bad) face(g, 128, 126, 78);
+  else {
+    g.fillStyle = "#b39a7d"; g.beginPath(); g.ellipse(128, 130, 47, 62, 0, 0, 7); g.fill();
+    g.fillStyle = "#9b9b95"; g.beginPath(); g.ellipse(128, 92, 50, 32, 0, Math.PI, 0); g.fill();
+    g.fillStyle = "#29211a"; for (const x of [109, 147]) { g.beginPath(); g.ellipse(x, 126, 6, 3, 0, 0, 7); g.fill(); g.fillRect(x - 10, 111, 20, 4); }
+    g.strokeStyle = "#5b4030"; g.lineWidth = 3; g.beginPath(); g.moveTo(113, 166); g.lineTo(143, 166); g.stroke();
+    g.beginPath(); g.moveTo(128, 130); g.lineTo(123, 150); g.lineTo(131, 151); g.stroke();
+  }
+  g.fillStyle = "#9d8a4c"; g.fillRect(64, 286, 128, 34); label(g, "初代学長", 128, 304, 20, "#241c08");
+});
+const boardTex = bad => tex("board" + bad, 512, 320, (g, w, h) => {
+  g.fillStyle = "#5b482d"; g.fillRect(0, 0, w, h); g.fillStyle = "#40604f"; g.fillRect(12, 12, w - 24, h - 24);
+  const P = [[30,30,130,180,"#d9d5bf","休講","二月まで"],[180,40,150,120,"#c98f3e","軽音部","新入部員募集"],[350,30,130,170,"#cfdadb","節電","消灯 二十二時"],[185,185,145,105,"#d6c8c6","落とし物","学生課まで"]];
+  for (const [x, y, pw, ph, c, a, b] of P) {
+    g.save(); g.translate(x + pw / 2, y + ph / 2); g.fillStyle = c; g.fillRect(-pw / 2, -ph / 2, pw, ph);
+    if (bad) { label(g, "み て る", 0, -10, 28, "#3a0908", 800); g.fillStyle = "#0a0505"; for (const s of [-24, 24]) { g.beginPath(); g.arc(s, 25, 8, 0, 7); g.fill(); } }
+    else { label(g, a, 0, -ph * .16, 30, "#22241f", 800); label(g, b, 0, ph * .2, 17, "#33362f"); }
+    g.restore();
+  }
+});
+const plateTex = s => tex("plate" + s, 128, 64, (g, w, h) => { g.fillStyle = "#dcdccf"; g.fillRect(0, 0, w, h); label(g, s, 64, 34, 38, "#1f2522", 800); });
+const floorSign = n => tex("fl" + n, 256, 256, (g, w, h) => { g.clearRect(0, 0, w, h); label(g, n + "F", 128, 130, 150, "#26352e", 800); });
+const exitTex = bad => tex("exit" + bad, 256, 100, (g, w, h) => {
+  g.fillStyle = bad ? "#a51512" : "#12945a"; g.fillRect(0, 0, w, h); g.fillStyle = "#f3f7ee"; g.strokeStyle = "#f3f7ee"; g.lineWidth = 9; g.lineCap = "round";
+  if (bad) { g.beginPath(); g.arc(60, 78, 9, 0, 7); g.fill(); g.beginPath(); for (const p of [[60,62,60,34],[60,34,46,14],[60,34,74,14],[60,56,40,70],[60,56,80,70]]) { g.moveTo(p[0], p[1]); g.lineTo(p[2], p[3]); } g.stroke(); }
+  else { g.beginPath(); g.arc(68, 21, 9, 0, 7); g.fill(); g.beginPath(); for (const p of [[62,36,54,60],[54,60,72,70],[72,70,68,88],[54,60,42,76],[42,76,24,76],[62,38,82,50],[62,38,40,46]]) { g.moveTo(p[0], p[1]); g.lineTo(p[2], p[3]); } g.stroke(); }
+  label(g, bad ? "出るな" : "非常口", 172, 52, 40, "#f3f7ee", 800);
+});
+const vendTex = bad => tex("vend" + bad, 256, 512, (g, w, h) => {
+  g.fillStyle = bad ? "#1c0606" : "#d7e2e2"; g.fillRect(0, 0, w, h); g.fillStyle = bad ? "#380b0a" : "#f1f7f4"; g.fillRect(16, 20, 224, 270);
+  const C = ["#b43a30","#2c6d9b","#d8a63a","#3f7d54","#6b4a32","#e6e6de"];
+  for (let r = 0; r < 3; r++) for (let i = 0; i < 6; i++) {
+    const x = 25 + i * 36, y = 34 + r * 86; g.fillStyle = bad ? "#080303" : C[(i * 5 + r * 2) % 6]; g.fillRect(x, y, 25, 50);
+    if (bad) { g.fillStyle = "#ece4cf"; g.beginPath(); g.ellipse(x + 12, y + 24, 10, 6, 0, 0, 7); g.fill(); g.fillStyle = "#000"; g.beginPath(); g.arc(x + 12, y + 24, 4, 0, 7); g.fill(); }
+    g.fillStyle = bad ? "#ff3a25" : "#3a72c8"; g.fillRect(x + 4, y + 58, 17, 7);
+  }
+  g.fillStyle = "#222b2c"; g.fillRect(40, 400, 176, 66); g.fillRect(190, 310, 36, 60);
+});
+const figureTex = () => tex("figure", 256, 1040, g => { g.clearRect(0, 0, 256, 1040); person(g, 128, 10, 2, false); });
+const faceTex = () => tex("face", 256, 256, g => { g.fillStyle = "#030303"; g.fillRect(0, 0, 256, 256); face(g, 128, 128, 105); });
+const hairTex = () => tex("hair", 256, 512, g => {
+  for (let i = 0; i < 260; i++) { g.strokeStyle = `rgba(${rnd(4, 22) | 0},8,8,.9)`; g.lineWidth = rnd(1, 4); const x = rnd(45, 211); g.beginPath(); g.moveTo(x, 0); g.quadraticCurveTo(x + rnd(-20, 20), 250, 128 + (x - 128) * rnd(.5, 1.1), rnd(270, 505)); g.stroke(); }
+  g.save(); g.translate(128, 170); g.rotate(Math.PI); face(g, 0, 0, 58); g.restore();
+});
+const footTex = () => tex("foot", 64, 128, g => { g.fillStyle = "rgba(120,14,10,.95)"; g.beginPath(); g.ellipse(32, 50, 15, 27, 0, 0, 7); g.ellipse(32, 102, 12, 15, 0, 0, 7); g.fill(); for (let i = 0; i < 5; i++) { g.beginPath(); g.arc(16 + i * 8, 16 + Math.abs(i - 1) * 2, 4, 0, 7); g.fill(); } });
+const glowTex = () => tex("glow", 128, 128, g => { const r = g.createRadialGradient(64, 64, 4, 64, 64, 64); r.addColorStop(0, "#fff"); r.addColorStop(1, "#000"); g.fillStyle = r; g.fillRect(0, 0, 128, 128); });
+
+/* ---------- 3Dの準備 ---------- */
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas: $("view"), antialias: true }); }
+catch { $("start").disabled = true; $("start").textContent = "この端末では3Dを表示できません"; throw new Error("WebGL unavailable"); }
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+renderer.shadowMap.enabled = true;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x020303); scene.fog = new THREE.FogExp2(0x020303, .055);
+const cam = new THREE.PerspectiveCamera(70, 1, .05, 50); cam.rotation.order = "YXZ"; scene.add(cam);
+scene.add(new THREE.HemisphereLight(0x55707a, 0x18201c, .34));
+const torch = new THREE.SpotLight(0xffe6bd, 1.2, 24, .52, .75, 1.5);
+torch.castShadow = true; torch.shadow.mapSize.set(1024, 1024); torch.shadow.camera.near = .2; torch.shadow.bias = -.002;
+torch.position.set(.22, -.22, 0); torch.target.position.set(0, -.15, -5); cam.add(torch, torch.target);
+const exitLight = new THREE.PointLight(0x35d58c, .8, 9, 1.6); scene.add(exitLight);
+const vendLight = new THREE.PointLight(0xd0e8ee, .75, 7, 1.5); scene.add(vendLight);
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight;
+  cam.fov = cam.aspect < 1 ? 78 : 65; cam.updateProjectionMatrix();
+}
+addEventListener("resize", resize); resize();
+
+/* ---------- 廊下を組み立てる ---------- */
+let hall, parts, anomaly = null, floor = 5;
+const obstacles = [{ s: 1, z0: -15.7, z1: -14.3, x: .72 }, { s: -1, z0: -17.6, z1: -15.4, x: .98 }, { s: -1, z0: -21.9, z1: -21.1, x: 1.0 }];
+function build(a) {
+  if (hall) { scene.remove(hall); hall.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } }); }
+  hall = new THREE.Group(); parts = {}; anomaly = a; scene.add(hall);
+  const phong = o => new THREE.MeshPhongMaterial({ shininess: 6, specular: 0x111111, ...o });
+  const add = (geo, mat, x, y, z, ry = 0, shadow = false) => {
+    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = shadow; m.receiveShadow = true; hall.add(m); return m;
+  };
+  const plane = (w, h) => new THREE.PlaneGeometry(w, h), box = (x, y, z) => new THREE.BoxGeometry(x, y, z);
+  // side: 1=右の壁, -1=左の壁
+  const onWall = (side, w, h, mat, y, z, off = .02) => add(plane(w, h), mat, side * (W - off), y, z, -side * Math.PI / 2);
+  const rep = (t, x, y) => { const c = t.clone(); c.needsUpdate = true; c.wrapS = c.wrapT = THREE.RepeatWrapping; c.repeat.set(x, y); return c; };
+  const wm = cache.wr = cache.wr || rep(wallTex(), 11, 1), fm = cache.fr = cache.fr || rep(floorTex(), 2, 20), cm = cache.cr = cache.cr || rep(ceilTex(), 3, 30);
+  onWall(1, L, H, phong({ map: wm }), H / 2, -L / 2, 0); onWall(-1, L, H, phong({ map: wm }), H / 2, -L / 2, 0);
+  add(plane(W * 2, L), phong({ map: fm, shininess: 60, specular: 0x3a3a34 }), 0, 0, -L / 2).rotation.x = -Math.PI / 2;
+  add(plane(W * 2, L), phong({ map: cm }), 0, H, -L / 2).rotation.x = Math.PI / 2;
+
+  // 両端の扉
+  for (const [z, ry] of [[0, Math.PI], [-L, 0]]) {
+    const d = z ? 1 : -1;
+    add(plane(W * 2, H), phong({ map: wallTex() }), 0, H / 2, z, ry);
+    add(plane(1.9, 2.1), phong({ map: endDoorTex() }), 0, 1.05, z + d * .03, ry);
+    add(plane(.85, .33), new THREE.MeshBasicMaterial({ map: exitTex(a === "exitsign" && !!z) }), 0, 2.4, z + d * .06, ry);
+  }
+  exitLight.position.set(0, 2.2, -L + .7); exitLight.color.set(a === "exitsign" ? 0xff2418 : 0x35d58c);
+  onWall(1, .8, .8, phong({ map: floorSign(floor), transparent: true }), 1.75, -3.1);
+
+  // 窓
+  [-4, -9, -14, -19, -24].forEach((z, i) => {
+    const mode = a === "moon" ? "moon" : a === "outside" && i === 2 ? "outside" : a === "hands" && i === 1 ? "hands" : "";
+    onWall(-1, 2.6, 1.5, new THREE.MeshBasicMaterial({ map: windowTex(mode), color: 0xb5b5b5 }), 1.6, z, .03);
+    add(box(.14, .05, 2.7), phong({ color: 0x8d938d }), -W + .07, .83, z);
+    const p = add(plane(1.7, 2.8), new THREE.MeshBasicMaterial({ map: glowTex(), color: a === "moon" ? 0x4a0d08 : 0x14242b, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }), -.35, .012, z);
+    p.rotation.x = -Math.PI / 2;
+  });
+
+  // 教室の引き戸
+  [-6, -11.5, -18.5, -25.5].forEach((z, i) => {
+    const ajar = a === "ajar" && i === 2, num = a === "rooms" ? "404" : `${floor}0${i + 1}`;
+    onWall(1, 1.12, 2.08, new THREE.MeshBasicMaterial({ color: 0x010101 }), 1.04, z, .015);
+    if (ajar) onWall(1, .5, .5, phong({ map: faceTex(), color: 0x8f8f86 }), 1.5, z + .33, .02);
+    onWall(1, 1.05, 2.02, phong({ map: doorTex() }), 1.01, z - (ajar ? .42 : 0), .05);
+    for (const s of [-1, 1]) add(box(.09, 2.14, .09), phong({ color: 0x34372f }), W - .04, 1.07, z + s * .6, 0, true);
+    add(box(.09, .09, 1.29), phong({ color: 0x34372f }), W - .04, 2.12, z);
+    onWall(1, .42, .21, phong({ map: plateTex(num) }), 2.33, z);
+    if (a === "peek" && i === 1) parts.peek = onWall(1, .34, .46, phong({ map: faceTex(), color: 0x8f8f86, emissive: 0x0c0c0b }), 1.46, z, .06);
+    if (a === "shoes" && i === 1) for (const s of [-1, 1]) {
+      const m = phong({ color: 0xa01512, shininess: 70, specular: 0x777777 });
+      add(box(.27, .06, .1), m, 1.12, .03, z + s * .08, 0, true); add(box(.1, .13, .1), m.clone(), 1.03, .07, z + s * .08, 0, true);
+    }
+  });
+
+  onWall(1, 1.9, 1.2, phong({ map: boardTex(a === "posters") }), 1.6, -8.75);
+  onWall(1, .66, .88, phong({ map: portraitTex(a === "portrait") }), 1.7, -22);
+
+  // 自動販売機
+  const vb = a === "vending";
+  add(box(.68, 1.85, 1.1), phong({ color: vb ? 0x1b0505 : 0xaab4b3 }), W - .34, .925, -15, 0, true);
+  onWall(1, 1.02, 1.75, new THREE.MeshBasicMaterial({ map: vendTex(vb), color: 0xbdbdbd }), .93, -15, .69);
+  vendLight.position.set(.35, 1.3, -15); vendLight.color.set(vb ? 0xff2a18 : 0xd0e8ee);
+
+  // 消火器・長椅子・植木
+  const fire = phong({ color: a === "extinguisher" ? 0x1a4fb0 : 0xb21c16, shininess: 70, specular: 0x666666 });
+  add(new THREE.CylinderGeometry(.085, .085, .46, 14), fire, -1.34, .25, -11.5, 0, true);
+  add(new THREE.CylinderGeometry(.03, .06, .1, 10), phong({ color: 0x17191a }), -1.34, .53, -11.5, 0, true);
+  add(box(.1, .03, .05), phong({ color: 0x17191a }), -1.3, .58, -11.5);
+  add(box(.42, .07, 1.9), phong({ color: 0x5a4027 }), -1.25, .43, -16.5, 0, true);
+  for (const s of [-.8, .8]) add(box(.36, .4, .06), phong({ color: 0x2b2f2d }), -1.25, .2, -16.5 + s, 0, true);
+  add(new THREE.CylinderGeometry(.17, .13, .32, 14), phong({ color: 0x7c7566 }), -1.25, .16, -21.5, 0, true);
+  for (let i = 0; i < 9; i++) { const l = add(new THREE.ConeGeometry(.045, .75, 4), phong({ color: 0x274332 }), -1.25 + Math.cos(i * 2.4) * .1, .65, -21.5 + Math.sin(i * 2.4) * .12, 0, true); l.rotation.set(Math.sin(i * 2.4) * .38, 0, -Math.cos(i * 2.4) * .38); }
+
+  // 時計
+  const face0 = tex("clock", 256, 256, g => { g.fillStyle = "#1b1e1c"; g.beginPath(); g.arc(128, 128, 127, 0, 7); g.fill(); g.fillStyle = "#e0dfd1"; g.beginPath(); g.arc(128, 128, 115, 0, 7); g.fill(); for (let i = 1; i < 13; i++) label(g, i, 128 + Math.sin(i * Math.PI / 6) * 92, 128 - Math.cos(i * Math.PI / 6) * 92, 26, "#20231f"); });
+  const clock = new THREE.Group(); clock.position.set(-W + .03, 2.1, -6.5); clock.rotation.y = Math.PI / 2; hall.add(clock);
+  clock.add(new THREE.Mesh(new THREE.CircleGeometry(.23, 32), phong({ map: face0 })));
+  parts.hands = [[.1, .014, 0x111111], [.155, .009, 0x111111], [.18, .005, 0xa01a14]].map(([l, w, c], i) => {
+    const p = new THREE.Group(), m = new THREE.Mesh(plane(w, l), phong({ color: c })); m.position.y = l / 2; p.position.z = .006 + i * .004; p.add(m); clock.add(p); return p;
+  });
+
+  // 天井の蛍光灯（1本だけ点いている）
+  parts.tubes = [-4, -10, -16, -22, -27].map((z, i) => {
+    add(box(.2, .06, 1.2), phong({ color: 0x858a83 }), 0, H - .03, z);
+    const t = add(box(.07, .04, 1.1), new THREE.MeshBasicMaterial({ color: i === 3 ? 0xdbe9df : 0x2a2d2b }), 0, H - .08, z); return t;
+  });
+  const tl = parts.tubeLight = new THREE.PointLight(0xcfe6d8, .55, 7, 1.5); tl.position.set(0, 2.5, -22); hall.add(tl);
+
+  const sprite = (t, w, h) => new THREE.Mesh(plane(w, h), phong({ map: t, transparent: true, alphaTest: .3, side: THREE.DoubleSide, emissive: 0x080808 }));
+  if (a === "ceiling") {
+    const hole = add(plane(.9, .9), new THREE.MeshBasicMaterial({ color: 0 }), .3, H - .005, -13); hole.rotation.x = Math.PI / 2;
+    parts.hair = sprite(hairTex(), .7, 1.4); parts.hair.position.set(.3, H - .7, -13); hall.add(parts.hair);
+  }
+  if (a === "runner") { parts.runner = sprite(figureTex(), .63, 2.56); parts.runner.position.set(.15, 1.28, -L + 4.5); hall.add(parts.runner); parts.chasing = false; }
+  if (a === "footprints") for (let i = 0; i < 34; i++) {
+    const s = i % 2 ? 1 : -1, m = add(plane(.17, .34), new THREE.MeshBasicMaterial({ map: footTex(), transparent: true, depthWrite: false }), Math.sin(i * .25) * .3 + s * .12, .016, -5 - i * .62); m.rotation.x = -Math.PI / 2;
+  }
+}
+
+/* ---------- 音（録音ではなく計算で作る） ---------- */
+let ac, master, noiseBuf, humGain, soundOn = true;
+function initAudio() {
+  if (ac) { ac.resume(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+  ac = new AC(); master = ac.createGain(); master.gain.value = soundOn ? .8 : 0; master.connect(ac.destination); ac.resume();
+  noiseBuf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const g = ac.createGain(); g.gain.value = .1; g.connect(master);
+  for (const f of [43, 45.3, 64.7]) { const o = ac.createOscillator(); o.type = "sine"; o.frequency.value = f; o.connect(g); o.start(); }
+  const n = ac.createBufferSource(); n.buffer = noiseBuf; n.loop = true; const lp = ac.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 260; const ng = ac.createGain(); ng.gain.value = .07; n.connect(lp).connect(ng).connect(master); n.start();
+  humGain = ac.createGain(); humGain.gain.value = 0; humGain.connect(master);
+  for (const f of [100, 200, 301]) { const o = ac.createOscillator(); o.type = "triangle"; o.frequency.value = f; o.connect(humGain); o.start(); }
+}
+function burst(freq, len, vol, type = "lowpass", delay = 0) {
+  if (!ac) return; const t = ac.currentTime + delay, s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  s.buffer = noiseBuf; f.type = type; f.frequency.value = freq; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t + len);
+  s.connect(f).connect(g).connect(master); s.start(t, Math.random()); s.stop(t + len);
+}
+function tone(f0, f1, len, vol, type = "sine", delay = 0) {
+  if (!ac) return; const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + len);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t + len); o.connect(g).connect(master); o.start(t); o.stop(t + len);
+}
+const step = () => { burst(rnd(260, 380), .13, .5); burst(1700, .04, .07, "bandpass"); };
+const doorSound = () => { burst(700, .5, .3, "bandpass"); tone(90, 38, .45, .6, "sine", .35); burst(180, .3, .8, "lowpass", .35); };
+const scream = () => { for (const f of [311, 330, 466, 622, 659]) tone(f * 1.6, f * .8, 1.1, .16, "sawtooth"); burst(2400, .8, .6, "bandpass"); tone(70, 28, 1, .8); };
+
+/* ---------- 操作 ---------- */
+let mode = "title", px = 0, pz = -2.5, yaw = 0, pitch = 0, turnLeft = 0, bob = 0, stepAt = 0;
+let runs = 0, normals = 0, startTime = 0, mistakes = 0, last = null;
+const keys = {}, mv = { x: 0, y: 0 }; let stickId = null, lookId = null, lx = 0, ly = 0, ox = 0, oy = 0;
+const look = (dx, dy, k) => { yaw -= dx * k; pitch = Math.max(-1.1, Math.min(1.1, pitch - dy * k)); };
+function setStick(x, y) { mv.x = x; mv.y = y; $("knob").style.transform = `translate(${x * 36}px,${y * 36}px)`; }
+const view = $("view");
+view.addEventListener("pointerdown", e => {
+  if (mode !== "play") return; e.preventDefault();
+  if (e.pointerType === "mouse") { try { view.requestPointerLock?.()?.catch?.(() => {}); } catch {} }
+  else if (stickId === null && e.clientX < innerWidth * .45 && e.clientY > innerHeight * .5) {
+    stickId = e.pointerId; ox = e.clientX; oy = e.clientY; const s = $("stick").style; s.left = ox - 56 + "px"; s.top = oy - 56 + "px"; s.bottom = "auto"; return;
+  }
+  if (lookId === null) { lookId = e.pointerId; lx = e.clientX; ly = e.clientY; }
+});
+addEventListener("pointermove", e => {
+  if (document.pointerLockElement === view) { if (mode === "play") look(e.movementX, e.movementY, .0022); return; }
+  if (e.pointerId === stickId) { let x = (e.clientX - ox) / 46, y = (e.clientY - oy) / 46; const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m; } setStick(x, y); }
+  else if (e.pointerId === lookId) { look(e.clientX - lx, e.clientY - ly, .0058); lx = e.clientX; ly = e.clientY; }
+});
+function release(e) {
+  if (e.pointerId === stickId) { stickId = null; setStick(0, 0); $("stick").removeAttribute("style"); }
+  if (e.pointerId === lookId) lookId = null;
+}
+addEventListener("pointerup", release); addEventListener("pointercancel", release);
+addEventListener("keydown", e => { keys[e.code] = true; if (mode === "play" && e.code === "KeyQ" && !e.repeat) turn(); if (mode === "play" && /^(Arrow|Space)/.test(e.code)) e.preventDefault(); });
+addEventListener("keyup", e => { keys[e.code] = false; });
+addEventListener("blur", () => { for (const k in keys) keys[k] = false; });
+view.addEventListener("contextmenu", e => e.preventDefault());
+const turn = () => { if (mode === "play" && !turnLeft) turnLeft = Math.PI; };
+$("turn").addEventListener("click", turn);
+$("sound").addEventListener("click", () => { soundOn = !soundOn; $("sound").textContent = soundOn ? "音 あり" : "音 なし"; if (master) master.gain.value = soundOn ? .8 : 0; });
+document.addEventListener("visibilitychange", () => { if (ac) document.hidden ? ac.suspend() : ac.resume(); });
+
+/* ---------- 進行 ---------- */
+const wait = ms => new Promise(r => setTimeout(r, ms));
+function pick() {
+  if (runs === 0) return null;                   // 最初の廊下は必ず「いつも通り」
+  if (normals < 2 && Math.random() < .33) return null;
+  const fresh = ANOMALIES.filter(a => a !== last && !seen.has(a)), pool = fresh.length ? fresh : ANOMALIES.filter(a => a !== last);
+  return pool[Math.random() * pool.length | 0];
+}
+function place(a = pick()) {
+  build(a); if (a) { last = a; normals = 0; } else normals++;
+  runs++; px = 0; pz = -2.5; yaw = 0; pitch = 0; turnLeft = 0;
+}
+async function next(note) {
+  mode = "fade"; $("fade").classList.add("on"); await wait(480);
+  $("floorText").textContent = floor + "階"; $("note").textContent = note; place(); await wait(1500);
+  $("fade").classList.remove("on"); await wait(250); $("floorText").textContent = $("note").textContent = ""; mode = "play";
+}
+async function start(from = 5) {
+  initAudio(); floor = from; runs = from === 5 ? 0 : 1; normals = 0; mistakes = 0; startTime = Date.now();
+  $("title").hidden = $("end").hidden = true; $("hud").hidden = false; doorSound();
+  await next(runs ? "" : "まず、いつもの廊下を覚える");
+}
+async function choose(back) {
+  if (mode !== "play") return; mode = "fade"; doorSound();
+  if (back === !!anomaly) {
+    if (anomaly) { seen.add(anomaly); saveSeen(); }
+    floor--; if (floor === 0) return finish();
+    await next("");
+  } else await fail(back ? "何も、おかしくなかった" : "何かを見落とした", !back);
+}
+async function fail(note, scare) {
+  mode = "fade"; mistakes++; floor = 5;
+  if (scare) {
+    const c = $("scare"), g = c.getContext("2d"); c.style.display = "block"; scream();
+    for (let i = 0; i < (calm ? 1 : 16); i++) { g.fillStyle = "#050202"; g.fillRect(0, 0, 512, 512); face(g, 256 + rnd(-9, 9), 256 + rnd(-9, 9), 175 + i * 7); await wait(calm ? 600 : 42); }
+    $("fade").classList.add("on"); c.style.display = "none";
+  }
+  await next(note);
+}
+async function finish() {
+  $("fade").classList.add("on"); await wait(1400); mode = "end"; document.exitPointerLock?.();
+  const s = Math.round((Date.now() - startTime) / 1000);
+  $("result").textContent = `${s / 60 | 0}分${s % 60}秒、五階に戻されたのは${mistakes}回。これまでに見つけた異変は${ANOMALIES.length}種類のうち${seen.size}。`;
+  $("hud").hidden = true; $("end").hidden = false; $("fade").classList.remove("on");
+}
+
+/* ---------- 毎フレーム ---------- */
+const gg = $("grain").getContext("2d"), gi = gg.createImageData(160, 160); let grainAt = 0, prev = 0, secs = 0, flick = 1;
+function move(dt) {
+  let f = -mv.y, r = mv.x;
+  if (keys.KeyW || keys.ArrowUp) f = 1; if (keys.KeyS || keys.ArrowDown) f = -1; if (keys.KeyA) r = -1; if (keys.KeyD) r = 1;
+  if (keys.ArrowLeft) yaw += 2 * dt; if (keys.ArrowRight) yaw -= 2 * dt;
+  if (turnLeft) { const t = Math.min(turnLeft, dt * 8); yaw += t; turnLeft -= t; }
+  const m = Math.hypot(f, r); if (m > 1) { f /= m; r /= m; }
+  if (m < .08) return;
+  const v = 3.2 * dt, dx = (-Math.sin(yaw) * f + Math.cos(yaw) * r) * v, dz = (-Math.cos(yaw) * f - Math.sin(yaw) * r) * v;
+  let nx = Math.max(-1.15, Math.min(1.15, px + dx)), nz = pz + dz;
+  for (const o of obstacles) if (nz > o.z0 - .3 && nz < o.z1 + .3 && nx * o.s > o.x - .3) {
+    if (px * o.s <= o.x - .3) nx = o.s * (o.x - .3); else { nz = pz; nx = px - o.s * 2 * dt; }   // 物に当たったら横へずれる
+  }
+  const d = Math.hypot(nx - px, nz - pz); px = nx; pz = nz; bob += d * 4.3;
+  if (bob > stepAt) { step(); stepAt = bob + Math.PI; }
+  if (pz < -L + .8) choose(false); else if (pz > -.8) choose(true);
+}
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(.05, (now - prev) / 1000 || 0); prev = now; secs += dt;
+  if (mode === "play") move(dt);
+  cam.position.set(px, 1.58 + (calm ? 0 : Math.sin(bob * 2) * .022), pz);
+  cam.rotation.set(pitch, yaw + (mode === "title" ? Math.sin(secs * .3) * .05 : 0), 0);
+
+  if (now > grainAt) {                           // ざらつきと、切れかけの蛍光灯
+    grainAt = now + 70; const d = gi.data; for (let i = 0; i < d.length; i += 4) { d[i] = d[i + 1] = d[i + 2] = Math.random() * 255; d[i + 3] = 255; } gg.putImageData(gi, 0, 0);
+    if (!calm) flick = Math.random() < .06 ? .15 : Math.min(1, flick + .3);
+  }
+  parts.tubeLight.intensity = .55 * flick; parts.tubes[3].material.color.setScalar(.2 + .7 * flick);
+  torch.intensity = parts.chasing && !calm ? 1.2 * (.55 + .45 * flick) : 1.2;
+  const t = Math.floor(secs) * (Math.PI / 30), bad = anomaly === "clock";
+  parts.hands[0].rotation.z = -Math.PI / 3 - .08; parts.hands[1].rotation.z = bad ? secs * 1.5 : -1; parts.hands[2].rotation.z = bad ? secs * 5 : -t;
+  if (parts.hair) { parts.hair.rotation.y = Math.atan2(px - .3, pz + 13); parts.hair.rotation.z = Math.sin(secs * .9) * .04; }
+  if (parts.runner) {
+    const r = parts.runner, dx = px - r.position.x, dz = pz - r.position.z, dist = Math.hypot(dx, dz); r.rotation.y = Math.atan2(dx, dz);
+    if (mode === "play" && !parts.chasing && dist < 11) { parts.chasing = true; tone(200, 47, 1.6, .5, "sawtooth"); }
+    if (mode === "play" && parts.chasing) {
+      r.position.x += dx / dist * 3.7 * dt; r.position.z += dz / dist * 3.7 * dt; r.position.y = 1.28 + Math.abs(Math.sin(secs * 13)) * .06; r.rotation.z = Math.sin(secs * 13) * .07;
+      if (dist < .8) fail("捕まった", true);
+    }
+  }
+  if (humGain) humGain.gain.value = .05 * Math.max(0, 1 - Math.abs(pz + 15) / 7);
+  renderer.render(scene, cam);
+}
+
+/* ---------- 起動 ---------- */
+let resume = 5;
+$("start").addEventListener("click", () => { start(resume); resume = 5; });
+$("again").addEventListener("click", () => start());
+function boot(d) {
+  if (d && d.f > 0 && d.f < 5) { resume = d.f; $("start").textContent = `${resume}階から続ける`; }
+  build(null); requestAnimationFrame(frame);
+}
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => ({ f: mode === "title" || mode === "end" ? resume : floor }));
+hot?.ready ? hot.ready(boot) : boot(hot?.data);
+// 動作確認用：コンソールで gokai.show("runner") のように異変を指定できる
+window.gokai = { show: a => { place(a); mode = "play"; }, at: (x, z, y = 0, p = 0) => { px = x; pz = z; yaw = y; pitch = p; }, state: () => ({ mode, floor, anomaly, px, pz, yaw, seen: seen.size, tris: renderer.info.render.triangles, calls: renderer.info.render.calls }), list: ANOMALIES };
+}
+</script>
+</body>
+</html>
